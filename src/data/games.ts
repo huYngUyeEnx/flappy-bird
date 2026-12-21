@@ -27,11 +27,19 @@ export const games: Game[] = [
     colSpan: "col-span-1",
   },
   {
+    id: "monopoly",
+    name: "Cờ Tỷ Phú",
+    path: "/monopoly",
+    description: "Board game bất động sản 40 ô địa danh Việt Nam. Chơi Pass & Play hoặc đấu Bot AI.",
+    category: "Board",
+    colSpan: "col-span-1 md:col-span-2",
+  },
+  {
     id: "snake",
     name: "Snake",
     path: "#",
     description: "Eat, grow, survive. (Coming Soon)",
     category: "Arcade",
-    colSpan: "col-span-1 md:col-span-3",
+    colSpan: "col-span-1",
   },
 ];

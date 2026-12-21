@@ -16,6 +16,7 @@
     "@types/node": "^25.9.1",
     "@types/react-router-dom": "^5.3.3",
     "motion": "^12.40.0",
+    "peerjs": "^1.5.5",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.16.0",
