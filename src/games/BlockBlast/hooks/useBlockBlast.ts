@@ -58,7 +58,12 @@ export function useBlockBlast() {
 
   // Helper to spawn piece
   const spawnPiece = useCallback(
-    (pieceToSpawn: ShapeDefinition, upcomingPiece: ShapeDefinition) => {
+    (
+      pieceToSpawn: ShapeDefinition,
+      upcomingPiece: ShapeDefinition,
+      boardOverride?: BoardMatrix
+    ) => {
+      const targetBoard = boardOverride ?? board;
       const startX = Math.floor(
         (BOARD_WIDTH - pieceToSpawn.shape[0].length) / 2
       );
@@ -82,7 +87,7 @@ export function useBlockBlast() {
             if (
               boardRow >= 0 &&
               boardRow < BOARD_HEIGHT &&
-              board[boardRow][boardCol] !== null
+              targetBoard[boardRow][boardCol] !== null
             ) {
               setIsGameOver(true);
               return;
@@ -138,28 +143,36 @@ export function useBlockBlast() {
   );
 
   // Lock piece into board & handle line clear
-  const lockPiece = useCallback(() => {
-    if (!currentPiece) return;
+  const lockPiece = useCallback(
+    (pieceToLock?: PieceState) => {
+      const piece = pieceToLock ?? currentPiece;
+      if (!piece) return;
 
-    setBoard((prevBoard) => {
-      const newBoard = prevBoard.map((row) => [...row]);
+      const newBoard = board.map((row) => [...row]);
 
-      // Lock current piece
-      for (let r = 0; r < currentPiece.shape.length; r++) {
-        for (let c = 0; c < currentPiece.shape[r].length; c++) {
-          if (currentPiece.shape[r][c]) {
-            const boardRow = currentPiece.y + r;
-            const boardCol = currentPiece.x + c;
-            if (boardRow >= 0 && boardRow < BOARD_HEIGHT) {
+      // Lock piece at its final position
+      for (let r = 0; r < piece.shape.length; r++) {
+        for (let c = 0; c < piece.shape[r].length; c++) {
+          if (piece.shape[r][c]) {
+            const boardRow = piece.y + r;
+            const boardCol = piece.x + c;
+            if (
+              boardRow >= 0 &&
+              boardRow < BOARD_HEIGHT &&
+              boardCol >= 0 &&
+              boardCol < BOARD_WIDTH
+            ) {
               newBoard[boardRow][boardCol] = {
                 filled: true,
-                color: currentPiece.color,
-                glowColor: currentPiece.glowColor,
+                color: piece.color,
+                glowColor: piece.glowColor,
               };
             }
           }
         }
       }
+
+      setBoard(newBoard);
 
       // Check completed lines
       const fullRowIndices: number[] = [];
@@ -169,18 +182,28 @@ export function useBlockBlast() {
         }
       }
 
+      let boardForNextSpawn = newBoard;
+
       if (fullRowIndices.length > 0) {
         setClearingRows(fullRowIndices);
 
+        const filteredBoard = newBoard.filter(
+          (_, index) => !fullRowIndices.includes(index)
+        );
+        const emptyRows = Array.from({ length: fullRowIndices.length }, () =>
+          Array.from({ length: BOARD_WIDTH }, () => null)
+        );
+        boardForNextSpawn = [...emptyRows, ...filteredBoard];
+
         setTimeout(() => {
           setBoard((b) => {
-            const filteredBoard = b.filter(
+            const remaining = b.filter(
               (_, index) => !fullRowIndices.includes(index)
             );
-            const emptyRows = Array.from({ length: fullRowIndices.length }, () =>
+            const padding = Array.from({ length: fullRowIndices.length }, () =>
               Array.from({ length: BOARD_WIDTH }, () => null)
             );
-            return [...emptyRows, ...filteredBoard];
+            return [...padding, ...remaining];
           });
 
           setClearingRows([]);
@@ -220,13 +243,12 @@ export function useBlockBlast() {
         setCombo(0);
       }
 
-      return newBoard;
-    });
-
-    // Spawn next piece
-    const nextNext = getRandomPiece();
-    spawnPiece(nextPiece, nextNext);
-  }, [currentPiece, nextPiece, spawnPiece, level, combo]);
+      // Spawn next piece
+      const nextNext = getRandomPiece();
+      spawnPiece(nextPiece, nextNext, boardForNextSpawn);
+    },
+    [board, currentPiece, nextPiece, spawnPiece, level, combo]
+  );
 
   // Drop down 1 unit
   const drop = useCallback(() => {
@@ -241,54 +263,64 @@ export function useBlockBlast() {
 
   // Soft drop
   const softDrop = useCallback(() => {
-    if (!currentPiece || isGameOver || isPaused) return;
+    if (!currentPiece || isGameOver || isPaused || clearingRows.length > 0) return;
     if (!checkCollision(currentPiece, board, 0, 1)) {
       setCurrentPiece((prev) => (prev ? { ...prev, y: prev.y + 1 } : null));
       setScore((s) => s + SCORES.SOFT_DROP);
     } else {
       lockPiece();
     }
-  }, [currentPiece, board, isGameOver, isPaused, checkCollision, lockPiece]);
+  }, [currentPiece, board, isGameOver, isPaused, clearingRows, checkCollision, lockPiece]);
 
   // Hard drop
   const hardDrop = useCallback(() => {
-    if (!currentPiece || isGameOver || isPaused) return;
+    if (!currentPiece || isGameOver || isPaused || clearingRows.length > 0) return;
 
     let dropDistance = 0;
     while (!checkCollision(currentPiece, board, 0, dropDistance + 1)) {
       dropDistance++;
     }
 
+    const droppedPiece: PieceState = {
+      ...currentPiece,
+      y: currentPiece.y + dropDistance,
+    };
+
     if (dropDistance > 0) {
-      setCurrentPiece((prev) =>
-        prev ? { ...prev, y: prev.y + dropDistance } : null
-      );
-      setScore((s) => s + dropDistance * SCORES.HARD_DROP);
+      setScore((s) => {
+        const newScore = s + dropDistance * SCORES.HARD_DROP;
+        setHighScore((hs) => {
+          if (newScore > hs) {
+            localStorage.setItem("block_blast_high_score", newScore.toString());
+            return newScore;
+          }
+          return hs;
+        });
+        return newScore;
+      });
     }
-    // Lock piece in next frame
-    setTimeout(() => {
-      lockPiece();
-    }, 10);
-  }, [currentPiece, board, isGameOver, isPaused, checkCollision, lockPiece]);
+
+    lockPiece(droppedPiece);
+  }, [currentPiece, board, isGameOver, isPaused, clearingRows, checkCollision, lockPiece]);
 
   // Move left/right
   const moveLeft = useCallback(() => {
-    if (!currentPiece || isGameOver || isPaused) return;
+    if (!currentPiece || isGameOver || isPaused || clearingRows.length > 0) return;
     if (!checkCollision(currentPiece, board, -1, 0)) {
       setCurrentPiece((prev) => (prev ? { ...prev, x: prev.x - 1 } : null));
     }
-  }, [currentPiece, board, isGameOver, isPaused, checkCollision]);
+  }, [currentPiece, board, isGameOver, isPaused, clearingRows, checkCollision]);
 
   const moveRight = useCallback(() => {
-    if (!currentPiece || isGameOver || isPaused) return;
+    if (!currentPiece || isGameOver || isPaused || clearingRows.length > 0) return;
     if (!checkCollision(currentPiece, board, 1, 0)) {
       setCurrentPiece((prev) => (prev ? { ...prev, x: prev.x + 1 } : null));
     }
-  }, [currentPiece, board, isGameOver, isPaused, checkCollision]);
+  }, [currentPiece, board, isGameOver, isPaused, clearingRows, checkCollision]);
 
   // Rotate shape matrix clockwise
   const rotate = useCallback(() => {
-    if (!currentPiece || isGameOver || isPaused) return;
+    if (!currentPiece || isGameOver || isPaused || clearingRows.length > 0) return;
 
     const oldShape = currentPiece.shape;
     const rows = oldShape.length;
@@ -319,7 +351,7 @@ export function useBlockBlast() {
         return;
       }
     }
-  }, [currentPiece, board, isGameOver, isPaused, checkCollision]);
+  }, [currentPiece, board, isGameOver, isPaused, clearingRows, checkCollision]);
 
   // Calculate Ghost position
   const getGhostY = useCallback((): number => {
@@ -349,7 +381,8 @@ export function useBlockBlast() {
 
   // Restart
   const restart = useCallback(() => {
-    setBoard(createEmptyBoard());
+    const emptyBoard = createEmptyBoard();
+    setBoard(emptyBoard);
     setScore(0);
     setLines(0);
     setLevel(1);
@@ -360,7 +393,7 @@ export function useBlockBlast() {
     setCurrentPiece(null);
     const p1 = getRandomPiece();
     const p2 = getRandomPiece();
-    spawnPiece(p1, p2);
+    spawnPiece(p1, p2, emptyBoard);
   }, [spawnPiece]);
 
   const togglePause = useCallback(() => {

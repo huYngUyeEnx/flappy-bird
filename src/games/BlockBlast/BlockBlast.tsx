@@ -70,7 +70,9 @@ export default function BlockBlast() {
           drop();
           break;
         case "Space":
-          hardDrop();
+          if (!e.repeat) {
+            hardDrop();
+          }
           break;
         case "KeyP":
           togglePause();

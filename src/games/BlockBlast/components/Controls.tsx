@@ -26,6 +26,8 @@ export const Controls: React.FC<ControlsProps> = ({
       {/* TOUCH CONTROLS */}
       <div className="grid grid-cols-5 gap-2 w-full">
         <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onMoveLeft}
           className="h-12 bg-zinc-900 hover:bg-zinc-800 active:scale-95 text-zinc-200 border border-zinc-800 rounded-xl flex items-center justify-center transition-all shadow-lg shadow-black/40"
           aria-label="Move Left"
@@ -34,6 +36,8 @@ export const Controls: React.FC<ControlsProps> = ({
         </button>
 
         <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onMoveRight}
           className="h-12 bg-zinc-900 hover:bg-zinc-800 active:scale-95 text-zinc-200 border border-zinc-800 rounded-xl flex items-center justify-center transition-all shadow-lg shadow-black/40"
           aria-label="Move Right"
@@ -42,6 +46,8 @@ export const Controls: React.FC<ControlsProps> = ({
         </button>
 
         <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onRotate}
           className="h-12 bg-emerald-950/60 hover:bg-emerald-900/80 active:scale-95 text-emerald-400 border border-emerald-800/60 rounded-xl flex items-center justify-center transition-all shadow-lg shadow-black/40"
           aria-label="Rotate"
@@ -50,6 +56,8 @@ export const Controls: React.FC<ControlsProps> = ({
         </button>
 
         <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onSoftDrop}
           className="h-12 bg-zinc-900 hover:bg-zinc-800 active:scale-95 text-zinc-200 border border-zinc-800 rounded-xl flex items-center justify-center transition-all shadow-lg shadow-black/40"
           aria-label="Soft Drop"
@@ -58,6 +66,8 @@ export const Controls: React.FC<ControlsProps> = ({
         </button>
 
         <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={onHardDrop}
           className="h-12 bg-cyan-950/60 hover:bg-cyan-900/80 active:scale-95 text-cyan-400 border border-cyan-800/60 rounded-xl flex items-center justify-center transition-all shadow-lg shadow-black/40"
           aria-label="Hard Drop"
