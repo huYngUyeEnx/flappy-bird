@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import Peer, { DataConnection } from "peerjs";
+import { RealtimeChannel } from "@supabase/supabase-js";
 import {
   BOARD_SIZE,
   CHANCE_CARDS,
@@ -8,6 +8,7 @@ import {
 } from "../constants";
 import { getBotDecision } from "../engine/botAI";
 import { createInitialGameState, gameReducer } from "../engine/gameReducer";
+import { getSupabaseClient } from "../engine/supabaseClient";
 import {
   CHARACTER_OPTIONS,
   PLAYER_COLORS,
@@ -24,7 +25,8 @@ import {
   PlayerSetupInput,
 } from "../types";
 
-const PEER_PREFIX = "rgp-monopoly-v1-";
+const CHANNEL_PREFIX = "monopoly-room-";
+const BROADCAST_EVENT = "monopoly";
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Excludes 0, O, 1, I
 const ROOM_CODE_LENGTH = 6;
 
@@ -32,7 +34,8 @@ const ROLL_ANIMATION_MS = 620;
 const STEP_ANIMATION_MS = 165;
 const POST_MOVE_SETTLE_MS = 200;
 const BOT_THINK_DELAY_MS = 700;
-const JOIN_TIMEOUT_MS = 12000;
+const JOIN_RETRY_MS = 1500;
+const JOIN_TIMEOUT_MS = 10000;
 
 const SLOT_IDS: readonly string[] = ["p1", "p2", "p3", "p4"] as const;
 const BOT_NAMES: readonly string[] = [
@@ -56,13 +59,18 @@ const ALLOWED_CLIENT_ACTION_TYPES: ReadonlySet<GameAction["type"]> = new Set([
   "DECLARE_BANKRUPTCY",
 ]);
 
-type PeerMessage =
+type RealtimeMessage =
   | {
       type: "JOIN_REQUEST";
-      payload: { name: string; avatar: string };
+      payload: {
+        senderClientId: string;
+        name: string;
+        avatar: string;
+      };
     }
   | {
       type: "JOIN_ACCEPTED";
+      targetClientId: string;
       payload: {
         assignedPlayerId: string;
         roomCode: string;
@@ -74,6 +82,7 @@ type PeerMessage =
     }
   | {
       type: "JOIN_REJECTED";
+      targetClientId: string;
       payload: { reason: string };
     }
   | {
@@ -94,13 +103,17 @@ type PeerMessage =
   | {
       type: "PLAYER_ACTION";
       payload: {
+        senderClientId: string;
         senderPlayerId: string;
         action: GameAction;
       };
     }
   | {
       type: "LEAVE_ROOM";
-      payload: { playerId: string };
+      payload: {
+        senderClientId: string;
+        playerId: string;
+      };
     }
   | {
       type: "HOST_CLOSED";
@@ -121,7 +134,7 @@ function onlineReducer(
   return gameReducer(state, action);
 }
 
-function isPeerMessage(raw: unknown): raw is PeerMessage {
+function isRealtimeMessage(raw: unknown): raw is RealtimeMessage {
   if (!raw || typeof raw !== "object") return false;
   const candidate = raw as { type?: unknown };
   return typeof candidate.type === "string";
@@ -134,6 +147,16 @@ function generateRoomCode(): string {
     code += ROOM_CODE_ALPHABET[idx];
   }
   return code;
+}
+
+function generateClientId(prefix: "host" | "client"): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export function normalizeRoomCode(raw: string): string {
@@ -266,12 +289,13 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     string | null
   >(null);
 
-  // Refs for PeerJS callbacks (prevents stale closures)
-  const peerRef = useRef<Peer | null>(null);
-  const clientConnsRef = useRef<Map<string, DataConnection>>(new Map());
-  const peerToPlayerIdRef = useRef<Map<string, string>>(new Map());
-  const hostConnRef = useRef<DataConnection | null>(null);
+  // Realtime channel & session refs (avoid stale closures in callbacks)
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const myClientIdRef = useRef<string | null>(null);
+  const clientIdToPlayerIdRef = useRef<Map<string, string>>(new Map());
   const joinTimeoutRef = useRef<number | null>(null);
+  const joinRetryRef = useRef<number | null>(null);
+  const joinedAcceptedRef = useRef<boolean>(false);
   const intentionalLeaveRef = useRef<boolean>(false);
 
   const stateRef = useRef<GameState>(state);
@@ -327,64 +351,51 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     }
   }, [currentCardSignature]);
 
-  const clearJoinTimeout = useCallback(() => {
+  const clearJoinTimers = useCallback(() => {
     if (joinTimeoutRef.current !== null) {
       window.clearTimeout(joinTimeoutRef.current);
       joinTimeoutRef.current = null;
     }
-  }, []);
-
-  const broadcastToClients = useCallback((message: PeerMessage) => {
-    for (const conn of clientConnsRef.current.values()) {
-      if (conn.open) {
-        try {
-          conn.send(message);
-        } catch {
-          // Ignore send errors on closing sockets
-        }
-      }
+    if (joinRetryRef.current !== null) {
+      window.clearTimeout(joinRetryRef.current);
+      joinRetryRef.current = null;
     }
   }, []);
 
-  const destroyPeerResources = useCallback(() => {
-    clearJoinTimeout();
+  const sendBroadcast = useCallback((message: RealtimeMessage) => {
+    const channel = channelRef.current;
+    if (!channel) return;
+    void channel.send({
+      type: "broadcast",
+      event: BROADCAST_EVENT,
+      payload: message,
+    });
+  }, []);
 
-    for (const conn of clientConnsRef.current.values()) {
-      try {
-        conn.close();
-      } catch {
-        // Ignore close errors
+  const destroyChannelResources = useCallback(() => {
+    clearJoinTimers();
+    clientIdToPlayerIdRef.current.clear();
+    joinedAcceptedRef.current = false;
+
+    const channel = channelRef.current;
+    channelRef.current = null;
+    if (channel) {
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        void supabase.removeChannel(channel);
+      } else {
+        void channel.unsubscribe();
       }
     }
-    clientConnsRef.current.clear();
-    peerToPlayerIdRef.current.clear();
+  }, [clearJoinTimers]);
 
-    if (hostConnRef.current) {
-      try {
-        hostConnRef.current.close();
-      } catch {
-        // Ignore close errors
-      }
-      hostConnRef.current = null;
-    }
-
-    if (peerRef.current) {
-      try {
-        peerRef.current.destroy();
-      } catch {
-        // Ignore destroy errors
-      }
-      peerRef.current = null;
-    }
-  }, [clearJoinTimeout]);
-
-  // Cleanup all PeerJS connections & timeouts on unmount
+  // Cleanup Supabase Realtime channel & timers on unmount
   useEffect(() => {
     return () => {
       intentionalLeaveRef.current = true;
-      destroyPeerResources();
+      destroyChannelResources();
     };
-  }, [destroyPeerResources]);
+  }, [destroyChannelResources]);
 
   // 1. Sync visual positions whenever NOT in MOVING phase
   useEffect(() => {
@@ -411,7 +422,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     };
   }, [role, state.phase]);
 
-  // 3. MOVING step-by-step animation (BOTH Host & Client animate smoothly, ONLY Host dispatches FINISH_MOVE)
+  // 3. MOVING step-by-step animation (Host & Client animate visually, ONLY Host dispatches FINISH_MOVE)
   useEffect(() => {
     if (role === null || state.phase !== "MOVING") return;
 
@@ -490,13 +501,13 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     };
   }, [role, state]);
 
-  // 5. HOST-ONLY: Broadcast latest GameState or Lobby snapshot whenever authoritative state updates
+  // 5. HOST-ONLY: Broadcast authoritative Lobby or GameState whenever state changes
   useEffect(() => {
     if (role !== "host") return;
     if (status !== "waiting" && status !== "playing") return;
 
     if (state.phase === "LOBBY") {
-      broadcastToClients({
+      sendBroadcast({
         type: "SYNC_LOBBY",
         payload: {
           slots,
@@ -504,7 +515,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
         },
       });
     } else {
-      broadcastToClients({
+      sendBroadcast({
         type: "SYNC_STATE",
         payload: {
           state,
@@ -513,14 +524,12 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
         },
       });
     }
-  }, [role, status, state, slots, roomSettings, rollCount, broadcastToClients]);
+  }, [role, status, state, slots, roomSettings, rollCount, sendBroadcast]);
 
-  // Host: handle when a client disconnects cleanly or drops network
-  const handleClientDisconnect = useCallback((clientPeerId: string) => {
-    const playerId = peerToPlayerIdRef.current.get(clientPeerId);
-    clientConnsRef.current.delete(clientPeerId);
-    peerToPlayerIdRef.current.delete(clientPeerId);
-
+  // Host: handle when a client disconnects or leaves the room
+  const handleClientDisconnect = useCallback((clientId: string) => {
+    const playerId = clientIdToPlayerIdRef.current.get(clientId);
+    clientIdToPlayerIdRef.current.delete(clientId);
     if (!playerId) return;
 
     const currentSlots = slotsRef.current;
@@ -528,12 +537,10 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     if (!targetSlot) return;
 
     if (stateRef.current.phase === "LOBBY") {
-      // Remove player from Waiting Room
       setSlots((prev) => prev.filter((s) => s.id !== playerId));
       return;
     }
 
-    // Active match: keep slot, flag as disconnected, log event so Host can convert to Bot
     if (targetSlot.connected) {
       setSlots((prev) =>
         prev.map((s) => (s.id === playerId ? { ...s, connected: false } : s))
@@ -549,47 +556,63 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     }
   }, []);
 
-  // Host: handle incoming message from a Client connection
-  const handleHostIncomingData = useCallback(
-    (conn: DataConnection, raw: unknown) => {
-      if (!isPeerMessage(raw)) return;
+  // Host: handle incoming broadcast messages from Clients
+  const handleHostBroadcast = useCallback(
+    (raw: unknown) => {
+      if (!isRealtimeMessage(raw)) return;
 
       switch (raw.type) {
         case "JOIN_REQUEST": {
+          const { senderClientId, name, avatar } = raw.payload;
           const currentPhase = stateRef.current.phase;
           const currentSlots = slotsRef.current;
 
+          // Idempotent reply if same client retries JOIN_REQUEST
+          const existingPlayerId =
+            clientIdToPlayerIdRef.current.get(senderClientId);
+          if (existingPlayerId) {
+            sendBroadcast({
+              type: "JOIN_ACCEPTED",
+              targetClientId: senderClientId,
+              payload: {
+                assignedPlayerId: existingPlayerId,
+                roomCode: roomCodeRef.current ?? "",
+                slots: currentSlots,
+                settings: roomSettingsRef.current,
+                state: stateRef.current,
+                rollCount: rollCountRef.current,
+              },
+            });
+            return;
+          }
+
           if (currentPhase !== "LOBBY") {
-            conn.send({
+            sendBroadcast({
               type: "JOIN_REJECTED",
+              targetClientId: senderClientId,
               payload: { reason: "Ván đấu đã bắt đầu, không thể vào thêm." },
-            } satisfies PeerMessage);
+            });
             return;
           }
 
           if (currentSlots.length >= 4) {
-            conn.send({
+            sendBroadcast({
               type: "JOIN_REJECTED",
+              targetClientId: senderClientId,
               payload: { reason: "Phòng đã đủ tối đa 4 người chơi." },
-            } satisfies PeerMessage);
-            return;
-          }
-
-          // Guard against duplicate join from same peer
-          if (peerToPlayerIdRef.current.has(conn.peer)) {
+            });
             return;
           }
 
           const { id, color, slotIndex } = pickNextSlotIdentity(currentSlots);
           const cleanName =
-            raw.payload.name.trim().slice(0, 18) ||
-            `Người chơi ${slotIndex + 1}`;
+            name.trim().slice(0, 18) || `Người chơi ${slotIndex + 1}`;
 
           const newSlot: OnlineRoomSlot = {
             id,
-            peerId: conn.peer,
+            peerId: senderClientId,
             name: cleanName,
-            avatar: raw.payload.avatar,
+            avatar,
             color,
             isBot: false,
             isHost: false,
@@ -598,12 +621,12 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
 
           const nextSlots = [...currentSlots, newSlot];
           slotsRef.current = nextSlots;
-          clientConnsRef.current.set(conn.peer, conn);
-          peerToPlayerIdRef.current.set(conn.peer, id);
+          clientIdToPlayerIdRef.current.set(senderClientId, id);
           setSlots(nextSlots);
 
-          conn.send({
+          sendBroadcast({
             type: "JOIN_ACCEPTED",
+            targetClientId: senderClientId,
             payload: {
               assignedPlayerId: id,
               roomCode: roomCodeRef.current ?? "",
@@ -612,18 +635,19 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
               state: stateRef.current,
               rollCount: rollCountRef.current,
             },
-          } satisfies PeerMessage);
+          });
           break;
         }
 
         case "PLAYER_ACTION": {
-          const mappedPlayerId = peerToPlayerIdRef.current.get(conn.peer);
-          if (!mappedPlayerId || mappedPlayerId !== raw.payload.senderPlayerId) {
+          const { senderClientId, senderPlayerId, action } = raw.payload;
+          const mappedPlayerId =
+            clientIdToPlayerIdRef.current.get(senderClientId);
+          if (!mappedPlayerId || mappedPlayerId !== senderPlayerId) {
             return;
           }
 
-          const incomingAction = raw.payload.action;
-          if (!ALLOWED_CLIENT_ACTION_TYPES.has(incomingAction.type)) {
+          if (!ALLOWED_CLIENT_ACTION_TYPES.has(action.type)) {
             return;
           }
 
@@ -639,12 +663,12 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
             return;
           }
 
-          dispatch(incomingAction);
+          dispatch(action);
           break;
         }
 
         case "LEAVE_ROOM": {
-          handleClientDisconnect(conn.peer);
+          handleClientDisconnect(raw.payload.senderClientId);
           break;
         }
 
@@ -652,14 +676,23 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
           break;
       }
     },
-    [handleClientDisconnect]
+    [handleClientDisconnect, sendBroadcast]
   );
 
-  // Create Online Room (Host)
+  // Create Online Room (Host over Supabase Realtime WSS)
   const createRoom = useCallback(
     (profile: OnlineProfileInput) => {
+      const supabase = getSupabaseClient();
+      if (!supabase) {
+        setError(
+          "Thiếu cấu hình Supabase (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)."
+        );
+        setStatus("error");
+        return;
+      }
+
       intentionalLeaveRef.current = false;
-      destroyPeerResources();
+      destroyChannelResources();
       dispatch({ type: "RESET_GAME" });
       setDismissedCardSignature(null);
       setRollCount(0);
@@ -668,71 +701,77 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
       setRole("host");
       setStatus("connecting");
 
-      const initHostPeer = (attempt: number) => {
-        const code = generateRoomCode();
-        const fullPeerId = `${PEER_PREFIX}${code}`;
+      const code = generateRoomCode();
+      const myClientId = generateClientId("host");
+      myClientIdRef.current = myClientId;
 
-        const hostSlot: OnlineRoomSlot = {
-          id: "p1",
-          peerId: fullPeerId,
-          name: profile.name.trim().slice(0, 18) || "Chủ phòng",
-          avatar: profile.avatar,
-          color: PLAYER_COLORS[0],
-          isBot: false,
-          isHost: true,
-          connected: true,
-        };
-
-        const peer = new Peer(fullPeerId);
-        peerRef.current = peer;
-
-        peer.on("open", () => {
-          setRoomCode(code);
-          setLocalPlayerId("p1");
-          setSlots([hostSlot]);
-          setRoomSettings({ ...DEFAULT_GAME_SETTINGS });
-          setStatus("waiting");
-        });
-
-        peer.on("connection", (conn) => {
-          conn.on("data", (data) => {
-            handleHostIncomingData(conn, data);
-          });
-          conn.on("close", () => {
-            handleClientDisconnect(conn.peer);
-          });
-          conn.on("error", () => {
-            handleClientDisconnect(conn.peer);
-          });
-        });
-
-        peer.on("error", (err: { type?: string }) => {
-          if (intentionalLeaveRef.current) return;
-          if (err.type === "unavailable-id" && attempt < 2) {
-            try {
-              peer.destroy();
-            } catch {
-              // ignore
-            }
-            initHostPeer(attempt + 1);
-            return;
-          }
-          setError(
-            "Không thể tạo phòng Online lúc này. Kiểm tra kết nối mạng và thử lại."
-          );
-          setStatus("error");
-          setRole(null);
-        });
+      const hostSlot: OnlineRoomSlot = {
+        id: "p1",
+        peerId: myClientId,
+        name: profile.name.trim().slice(0, 18) || "Chủ phòng",
+        avatar: profile.avatar,
+        color: PLAYER_COLORS[0],
+        isBot: false,
+        isHost: true,
+        connected: true,
       };
 
-      initHostPeer(0);
+      const channel = supabase.channel(`${CHANNEL_PREFIX}${code}`, {
+        config: {
+          broadcast: { self: false, ack: false },
+          presence: { key: myClientId },
+        },
+      });
+      channelRef.current = channel;
+
+      channel
+        .on("broadcast", { event: BROADCAST_EVENT }, ({ payload }) => {
+          handleHostBroadcast(payload);
+        })
+        .on("presence", { event: "leave" }, ({ key }) => {
+          if (key && key !== myClientId) {
+            handleClientDisconnect(key);
+          }
+        })
+        .subscribe((subStatus) => {
+          if (intentionalLeaveRef.current) return;
+
+          if (subStatus === "SUBSCRIBED") {
+            void channel.track({
+              role: "host",
+              clientId: myClientId,
+              playerId: "p1",
+            });
+            setRoomCode(code);
+            setLocalPlayerId("p1");
+            setSlots([hostSlot]);
+            setRoomSettings({ ...DEFAULT_GAME_SETTINGS });
+            setStatus("waiting");
+          } else if (subStatus === "CHANNEL_ERROR" || subStatus === "TIMED_OUT") {
+            destroyChannelResources();
+            setRole(null);
+            setStatus("error");
+            setError(
+              "Không thể kết nối máy chủ Supabase Realtime. Vui lòng kiểm tra mạng và thử lại."
+            );
+          }
+        });
     },
-    [destroyPeerResources, handleHostIncomingData, handleClientDisconnect]
+    [destroyChannelResources, handleHostBroadcast, handleClientDisconnect]
   );
 
-  // Join Online Room (Client)
+  // Join Online Room (Client over Supabase Realtime WSS)
   const joinRoom = useCallback(
     (rawCode: string, profile: OnlineProfileInput) => {
+      const supabase = getSupabaseClient();
+      if (!supabase) {
+        setError(
+          "Thiếu cấu hình Supabase (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)."
+        );
+        setStatus("error");
+        return;
+      }
+
       const normalized = normalizeRoomCode(rawCode);
       if (normalized.length !== ROOM_CODE_LENGTH) {
         setError("Mã phòng phải gồm đúng 6 ký tự (ví dụ: K8M2P9).");
@@ -741,7 +780,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
       }
 
       intentionalLeaveRef.current = false;
-      destroyPeerResources();
+      destroyChannelResources();
       dispatch({ type: "RESET_GAME" });
       setDismissedCardSignature(null);
       setRollCount(0);
@@ -751,90 +790,108 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
       setRoomCode(normalized);
       setStatus("connecting");
 
-      const peer = new Peer();
-      peerRef.current = peer;
+      const myClientId = generateClientId("client");
+      myClientIdRef.current = myClientId;
+      joinedAcceptedRef.current = false;
+
+      const cleanName = profile.name.trim().slice(0, 18) || "Khách";
 
       joinTimeoutRef.current = window.setTimeout(() => {
-        if (intentionalLeaveRef.current) return;
-        destroyPeerResources();
+        if (intentionalLeaveRef.current || joinedAcceptedRef.current) return;
+        destroyChannelResources();
         setRole(null);
         setRoomCode(null);
         setStatus("error");
         setError(
-          `Không tìm thấy phòng "${normalized}" hoặc kết nối quá hạn. Kiểm tra lại mã phòng.`
+          `Không tìm thấy phòng "${normalized}" hoặc chủ phòng chưa mở phòng. Hãy kiểm tra lại mã.`
         );
       }, JOIN_TIMEOUT_MS);
 
-      peer.on("open", () => {
-        const hostPeerId = `${PEER_PREFIX}${normalized}`;
-        const conn = peer.connect(hostPeerId, { reliable: true });
-        hostConnRef.current = conn;
+      const channel = supabase.channel(`${CHANNEL_PREFIX}${normalized}`, {
+        config: {
+          broadcast: { self: false, ack: false },
+          presence: { key: myClientId },
+        },
+      });
+      channelRef.current = channel;
 
-        conn.on("open", () => {
-          conn.send({
+      const sendJoinRequest = () => {
+        if (joinedAcceptedRef.current || intentionalLeaveRef.current) return;
+        void channel.send({
+          type: "broadcast",
+          event: BROADCAST_EVENT,
+          payload: {
             type: "JOIN_REQUEST",
             payload: {
-              name: profile.name.trim().slice(0, 18) || "Khách",
+              senderClientId: myClientId,
+              name: cleanName,
               avatar: profile.avatar,
             },
-          } satisfies PeerMessage);
+          } satisfies RealtimeMessage,
         });
+      };
 
-        conn.on("data", (raw) => {
-          if (!isPeerMessage(raw)) return;
+      channel
+        .on("broadcast", { event: BROADCAST_EVENT }, ({ payload }) => {
+          if (!isRealtimeMessage(payload)) return;
 
-          switch (raw.type) {
+          switch (payload.type) {
             case "JOIN_ACCEPTED": {
-              clearJoinTimeout();
-              setLocalPlayerId(raw.payload.assignedPlayerId);
-              setRoomCode(raw.payload.roomCode || normalized);
-              setSlots(raw.payload.slots);
-              setRoomSettings(raw.payload.settings);
-              setRollCount(raw.payload.rollCount);
+              if (payload.targetClientId !== myClientId) return;
+              joinedAcceptedRef.current = true;
+              clearJoinTimers();
+              setLocalPlayerId(payload.payload.assignedPlayerId);
+              setRoomCode(payload.payload.roomCode || normalized);
+              setSlots(payload.payload.slots);
+              setRoomSettings(payload.payload.settings);
+              setRollCount(payload.payload.rollCount);
               dispatch({
                 type: "__APPLY_HOST_STATE__",
-                payload: raw.payload.state,
+                payload: payload.payload.state,
               });
               setStatus(
-                raw.payload.state.phase === "LOBBY" ? "waiting" : "playing"
+                payload.payload.state.phase === "LOBBY" ? "waiting" : "playing"
               );
               break;
             }
 
             case "JOIN_REJECTED": {
-              clearJoinTimeout();
+              if (payload.targetClientId !== myClientId) return;
+              clearJoinTimers();
               intentionalLeaveRef.current = true;
-              destroyPeerResources();
+              destroyChannelResources();
               setRole(null);
               setRoomCode(null);
-              setError(raw.payload.reason);
+              setError(payload.payload.reason);
               setStatus("error");
               break;
             }
 
             case "SYNC_LOBBY": {
-              setSlots(raw.payload.slots);
-              setRoomSettings(raw.payload.settings);
+              if (!joinedAcceptedRef.current) return;
+              setSlots(payload.payload.slots);
+              setRoomSettings(payload.payload.settings);
               break;
             }
 
             case "SYNC_STATE": {
-              setSlots(raw.payload.slots);
-              setRollCount(raw.payload.rollCount);
+              if (!joinedAcceptedRef.current) return;
+              setSlots(payload.payload.slots);
+              setRollCount(payload.payload.rollCount);
               dispatch({
                 type: "__APPLY_HOST_STATE__",
-                payload: raw.payload.state,
+                payload: payload.payload.state,
               });
               setStatus("playing");
               break;
             }
 
             case "HOST_CLOSED": {
-              clearJoinTimeout();
+              clearJoinTimers();
               intentionalLeaveRef.current = true;
-              destroyPeerResources();
+              destroyChannelResources();
               setHostDisconnectedReason(
-                raw.payload.reason || "Chủ phòng đã đóng phòng."
+                payload.payload.reason || "Chủ phòng đã đóng phòng."
               );
               setStatus("disconnected");
               break;
@@ -843,42 +900,51 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
             default:
               break;
           }
-        });
-
-        conn.on("close", () => {
-          clearJoinTimeout();
+        })
+        .on("presence", { event: "leave" }, ({ leftPresences }) => {
+          if (intentionalLeaveRef.current || !joinedAcceptedRef.current) return;
+          const hostLeft = Array.isArray(leftPresences)
+            ? leftPresences.some((entry) => {
+                const rec = entry as { role?: unknown };
+                return rec.role === "host";
+              })
+            : false;
+          if (hostLeft) {
+            clearJoinTimers();
+            intentionalLeaveRef.current = true;
+            destroyChannelResources();
+            setHostDisconnectedReason(
+              "Chủ phòng đã thoát phòng hoặc mất kết nối mạng."
+            );
+            setStatus("disconnected");
+          }
+        })
+        .subscribe((subStatus) => {
           if (intentionalLeaveRef.current) return;
-          destroyPeerResources();
-          setHostDisconnectedReason(
-            "Chủ phòng đã thoát phòng hoặc mất kết nối mạng."
-          );
-          setStatus("disconnected");
-        });
 
-        conn.on("error", () => {
-          clearJoinTimeout();
-          if (intentionalLeaveRef.current) return;
-          destroyPeerResources();
-          setHostDisconnectedReason("Mất kết nối tới chủ phòng.");
-          setStatus("disconnected");
+          if (subStatus === "SUBSCRIBED") {
+            void channel.track({
+              role: "client",
+              clientId: myClientId,
+            });
+            sendJoinRequest();
+            joinRetryRef.current = window.setTimeout(
+              sendJoinRequest,
+              JOIN_RETRY_MS
+            );
+          } else if (subStatus === "CHANNEL_ERROR" || subStatus === "TIMED_OUT") {
+            clearJoinTimers();
+            destroyChannelResources();
+            setRole(null);
+            setRoomCode(null);
+            setStatus("error");
+            setError(
+              "Lỗi kết nối máy chủ Supabase Realtime. Vui lòng kiểm tra mạng và thử lại."
+            );
+          }
         });
-      });
-
-      peer.on("error", (err: { type?: string }) => {
-        clearJoinTimeout();
-        if (intentionalLeaveRef.current) return;
-        destroyPeerResources();
-        setRole(null);
-        setRoomCode(null);
-        setStatus("error");
-        setError(
-          err.type === "peer-unavailable"
-            ? `Không tìm thấy phòng "${normalized}". Hãy kiểm tra lại mã phòng.`
-            : "Lỗi kết nối mạng PeerJS. Vui lòng thử lại."
-        );
-      });
     },
-    [clearJoinTimeout, destroyPeerResources]
+    [clearJoinTimers, destroyChannelResources]
   );
 
   // Leave Room / Reset Online Session
@@ -886,26 +952,25 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     intentionalLeaveRef.current = true;
 
     if (roleRef.current === "host") {
-      broadcastToClients({
+      sendBroadcast({
         type: "HOST_CLOSED",
         payload: { reason: "Chủ phòng đã rời phòng." },
       });
     } else if (
       roleRef.current === "client" &&
-      hostConnRef.current?.open &&
+      myClientIdRef.current &&
       localPlayerIdRef.current
     ) {
-      try {
-        hostConnRef.current.send({
-          type: "LEAVE_ROOM",
-          payload: { playerId: localPlayerIdRef.current },
-        } satisfies PeerMessage);
-      } catch {
-        // ignore
-      }
+      sendBroadcast({
+        type: "LEAVE_ROOM",
+        payload: {
+          senderClientId: myClientIdRef.current,
+          playerId: localPlayerIdRef.current,
+        },
+      });
     }
 
-    destroyPeerResources();
+    destroyChannelResources();
     dispatch({ type: "RESET_GAME" });
     setRole(null);
     setStatus("idle");
@@ -917,7 +982,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     setHostDisconnectedReason(null);
     setRollCount(0);
     setDismissedCardSignature(null);
-  }, [broadcastToClients, destroyPeerResources]);
+  }, [destroyChannelResources, sendBroadcast]);
 
   const clearError = useCallback(() => {
     setError(null);
@@ -1013,39 +1078,45 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     });
   }, []);
 
-  // Unified Player Action Dispatcher (Host dispatches locally after check; Client sends to Host)
-  const sendPlayerAction = useCallback((action: GameAction) => {
-    const activeRole = roleRef.current;
-    const myId = localPlayerIdRef.current;
-    const activeState = stateRef.current;
-    const activePlayer = activeState.players[activeState.currentPlayerIndex];
+  // Unified Player Action Dispatcher (Host runs locally; Client broadcasts to Host)
+  const sendPlayerAction = useCallback(
+    (action: GameAction) => {
+      const activeRole = roleRef.current;
+      const myId = localPlayerIdRef.current;
+      const myClientId = myClientIdRef.current;
+      const activeState = stateRef.current;
+      const activePlayer = activeState.players[activeState.currentPlayerIndex];
 
-    if (
-      !activeRole ||
-      !myId ||
-      !activePlayer ||
-      activePlayer.isBot ||
-      activePlayer.isBankrupt ||
-      activePlayer.id !== myId
-    ) {
-      return;
-    }
+      if (
+        !activeRole ||
+        !myId ||
+        !myClientId ||
+        !activePlayer ||
+        activePlayer.isBot ||
+        activePlayer.isBankrupt ||
+        activePlayer.id !== myId
+      ) {
+        return;
+      }
 
-    if (activeRole === "host") {
-      dispatch(action);
-      return;
-    }
+      if (activeRole === "host") {
+        dispatch(action);
+        return;
+      }
 
-    if (activeRole === "client" && hostConnRef.current?.open) {
-      hostConnRef.current.send({
-        type: "PLAYER_ACTION",
-        payload: {
-          senderPlayerId: myId,
-          action,
-        },
-      } satisfies PeerMessage);
-    }
-  }, []);
+      if (activeRole === "client") {
+        sendBroadcast({
+          type: "PLAYER_ACTION",
+          payload: {
+            senderClientId: myClientId,
+            senderPlayerId: myId,
+            action,
+          },
+        });
+      }
+    },
+    [sendBroadcast]
+  );
 
   const rollDice = useCallback(
     () => sendPlayerAction({ type: "START_ROLL" }),

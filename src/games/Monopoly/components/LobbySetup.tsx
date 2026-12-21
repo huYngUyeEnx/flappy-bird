@@ -917,7 +917,7 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
             <div className="flex flex-col gap-6">
               <div className="pb-5 border-b border-white/10">
                 <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-[#d49e1c] font-semibold">
-                  Peer-to-Peer Multiplayer · Không cần đăng nhập
+                  Supabase Realtime · Chơi Online Đa Mạng
                 </span>
                 <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#faf7ef] mt-1">
                   Chơi Online qua Mã phòng
