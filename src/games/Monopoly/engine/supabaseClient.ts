@@ -5,22 +5,14 @@ let cachedClient: SupabaseClient | null = null;
 export function getSupabaseClient(): SupabaseClient | null {
   if (cachedClient) return cachedClient;
 
-  const url = (
-    import.meta.env.NEXT_PUBLIC_SUPABASE_URL ||
-    import.meta.env.VITE_SUPABASE_URL ||
-    ""
-  ).trim();
-  const key = (
-    import.meta.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-    ""
-  ).trim();
+  const url = (import.meta.env.VITE_SUPABASE_URL ?? "").trim();
+  const anonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? "").trim();
 
-  if (!url || !key) {
+  if (!url || !anonKey) {
     return null;
   }
 
-  cachedClient = createClient(url, key, {
+  cachedClient = createClient(url, anonKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,

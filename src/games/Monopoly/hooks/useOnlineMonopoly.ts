@@ -685,7 +685,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
       const supabase = getSupabaseClient();
       if (!supabase) {
         setError(
-          "Thiếu cấu hình Supabase (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)."
+          "Thiếu cấu hình Supabase (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY)."
         );
         setStatus("error");
         return;
@@ -766,7 +766,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
       const supabase = getSupabaseClient();
       if (!supabase) {
         setError(
-          "Thiếu cấu hình Supabase (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)."
+          "Thiếu cấu hình Supabase (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY)."
         );
         setStatus("error");
         return;
