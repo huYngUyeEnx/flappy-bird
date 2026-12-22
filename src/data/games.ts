@@ -32,7 +32,15 @@ export const games: Game[] = [
     path: "/monopoly",
     description: "Board game bất động sản 40 ô địa danh Việt Nam. Chơi Pass & Play hoặc đấu Bot AI.",
     category: "Board",
-    colSpan: "col-span-1 md:col-span-2",
+    colSpan: "col-span-1",
+  },
+  {
+    id: "street-duel",
+    name: "Street Duel 3D",
+    path: "/street-duel",
+    description: "Đối kháng 3D góc phố khóa mục tiêu xoay vòng 360°. Đấu Bot AI hoặc 2 người chung bàn phím.",
+    category: "3D FIGHTER",
+    colSpan: "col-span-1",
   },
   {
     id: "snake",
