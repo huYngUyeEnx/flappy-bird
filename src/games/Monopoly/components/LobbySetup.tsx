@@ -10,11 +10,13 @@ import {
   Crown,
   Globe,
   Lightning,
+  Minus,
   Play,
   Plus,
   Robot,
   SignOut,
   SlidersHorizontal,
+  Sparkle,
   Trash,
   User,
   Users,
@@ -27,6 +29,8 @@ import {
   GAME_PRESETS,
   GO_SALARY_OPTIONS,
   JAIL_BAIL_OPTIONS,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
   RENT_MULTIPLIER_OPTIONS,
   STARTING_MONEY_OPTIONS,
 } from "../constants";
@@ -70,7 +74,18 @@ interface SlotDraft {
   isBot: boolean;
 }
 
-const DEFAULT_SLOTS: readonly SlotDraft[] = [
+const OFFLINE_BOT_PRESET_NAMES: readonly string[] = [
+  "Bot Minh",
+  "Bot Lan",
+  "Bot Hùng",
+  "Bot An",
+  "Bot Vy",
+  "Bot Khoa",
+  "Bot Nhi",
+  "Bot Đạt",
+] as const;
+
+const INITIAL_OFFLINE_SLOTS: readonly SlotDraft[] = [
   {
     id: "p1",
     name: "Người chơi 1",
@@ -92,14 +107,43 @@ const DEFAULT_SLOTS: readonly SlotDraft[] = [
     color: PLAYER_COLORS[2],
     isBot: true,
   },
-  {
-    id: "p4",
-    name: "Bot Hùng",
-    avatar: "engineer",
-    color: PLAYER_COLORS[3],
-    isBot: true,
-  },
 ];
+
+function createNextOfflineSlot(existing: SlotDraft[]): SlotDraft {
+  const usedIds = new Set(existing.map((s) => s.id));
+  const usedColors = new Set(existing.map((s) => s.color));
+  const usedAvatars = new Set(existing.map((s) => s.avatar));
+  const usedNames = new Set(existing.map((s) => s.name));
+
+  let id = `p${existing.length + 1}`;
+  for (let i = 1; i <= MAX_PLAYERS; i++) {
+    const candidate = `p${i}`;
+    if (!usedIds.has(candidate)) {
+      id = candidate;
+      break;
+    }
+  }
+
+  const color =
+    PLAYER_COLORS.find((c) => !usedColors.has(c)) ??
+    PLAYER_COLORS[existing.length % PLAYER_COLORS.length];
+
+  const avatar =
+    CHARACTER_OPTIONS.find((c) => !usedAvatars.has(c.id))?.id ??
+    CHARACTER_OPTIONS[existing.length % CHARACTER_OPTIONS.length].id;
+
+  const name =
+    OFFLINE_BOT_PRESET_NAMES.find((n) => !usedNames.has(n)) ??
+    `Bot ${existing.length + 1}`;
+
+  return {
+    id,
+    name,
+    avatar,
+    color,
+    isBot: true,
+  };
+}
 
 function settingsEqual(a: GameSettings, b: GameSettings): boolean {
   return (
@@ -186,17 +230,20 @@ const ToggleRow: React.FC<ToggleRowProps> = ({
 
 interface HouseRulesSectionProps {
   settings: GameSettings;
+  playerSlotCount: number;
   readOnly?: boolean;
   onChange: (next: GameSettings) => void;
 }
 
 const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
   settings,
+  playerSlotCount,
   readOnly = false,
   onChange,
 }) => {
   const [isCustomOpen, setIsCustomOpen] = useState<boolean>(false);
   const activePresetId = detectPresetId(settings);
+  const showLargeTableTip = playerSlotCount >= 6;
 
   const updateField = <K extends keyof GameSettings>(
     key: K,
@@ -297,7 +344,7 @@ const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
   return (
     <div className="pt-5 pb-6 border-t border-white/10 flex flex-col gap-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <span className="text-xs font-mono font-bold uppercase tracking-[0.16em] text-zinc-300">
             Luật chơi (Chế độ)
           </span>
@@ -333,6 +380,18 @@ const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
           />
         </button>
       </div>
+
+      {/* Subtle Recommendation for 6–8 Player Matches */}
+      {showLargeTableTip && (
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#d49e1c]/12 border border-[#d49e1c]/35 text-[11px] text-[#f3ca63]">
+          <Sparkle size={13} weight="fill" className="shrink-0" />
+          <span>
+            Bàn {playerSlotCount} người: nên chọn chế độ{" "}
+            <strong>Tốc chiến</strong> hoặc bật <strong>Xây nhà tự do</strong>{" "}
+            để tránh ván đấu kéo dài.
+          </span>
+        </div>
+      )}
 
       {/* 3 Quick Preset Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -544,9 +603,10 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
   onDiscardSavedGame,
   online,
 }) => {
-  // Offline Draft State
-  const [playerCount, setPlayerCount] = useState<number>(3);
-  const [slots, setSlots] = useState<SlotDraft[]>(() => [...DEFAULT_SLOTS]);
+  // Offline Dynamic Slots State (2..8)
+  const [slots, setSlots] = useState<SlotDraft[]>(() => [
+    ...INITIAL_OFFLINE_SLOTS,
+  ]);
   const [offlineSettings, setOfflineSettings] = useState<GameSettings>(() => ({
     ...DEFAULT_GAME_SETTINGS,
   }));
@@ -557,9 +617,24 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
   const [joinCodeInput, setJoinCodeInput] = useState<string>("");
   const [copiedCode, setCopiedCode] = useState<boolean>(false);
 
-  const activeSlots = slots.slice(0, playerCount);
   const isWaitingRoom = mode === "online" && online.status === "waiting";
   const isConnecting = mode === "online" && online.status === "connecting";
+  const isOfflineCompact = slots.length > 4;
+  const isOnlineCompact = online.maxPlayers > 4;
+
+  const addOfflineSlot = () => {
+    setSlots((prev) => {
+      if (prev.length >= MAX_PLAYERS) return prev;
+      return [...prev, createNextOfflineSlot(prev)];
+    });
+  };
+
+  const removeOfflineSlot = (index: number) => {
+    setSlots((prev) => {
+      if (prev.length <= MIN_PLAYERS) return prev;
+      return prev.filter((_, idx) => idx !== index);
+    });
+  };
 
   const updateSlot = (index: number, patch: Partial<SlotDraft>) => {
     setSlots((prev) =>
@@ -579,7 +654,9 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
           isBot: nextIsBot,
           name: isDefaultName
             ? nextIsBot
-              ? `Bot ${idx + 1}`
+              ? OFFLINE_BOT_PRESET_NAMES[
+                  idx % OFFLINE_BOT_PRESET_NAMES.length
+                ]
               : `Người chơi ${idx + 1}`
             : slot.name,
         };
@@ -588,7 +665,7 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
   };
 
   const handleStartOffline = () => {
-    const cleaned: PlayerSetupInput[] = activeSlots.map((slot, idx) => ({
+    const cleaned: PlayerSetupInput[] = slots.map((slot, idx) => ({
       id: slot.id,
       name:
         slot.name.trim() ||
@@ -618,6 +695,8 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
     }
     onModeChange(nextMode);
   };
+
+  const minOnlineMaxPlayers = Math.max(MIN_PLAYERS, online.slots.length);
 
   return (
     <motion.div
@@ -658,7 +737,7 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
       </div>
 
       {/* ==================================================================== */}
-      {/* TAB 1: OFFLINE MODE */}
+      {/* TAB 1: OFFLINE MODE (2..8 PLAYERS) */}
       {/* ==================================================================== */}
       {mode === "offline" && (
         <>
@@ -711,8 +790,8 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
           )}
 
           {/* MAIN OFFLINE SETUP BOX */}
-          <div className="bg-[#181b23]/95 border border-white/10 rounded-2xl p-5 sm:p-8 shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 pb-6 border-b border-white/10">
+          <div className="bg-[#181b23]/95 border border-white/10 rounded-2xl p-5 sm:p-7 shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-white/10">
               <div>
                 <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-[#d49e1c] font-semibold">
                   Pass &amp; Play · Bot AI
@@ -721,50 +800,60 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                   Mở bàn Cờ Tỷ Phú
                 </h2>
                 <p className="text-sm text-zinc-400 mt-1.5 max-w-[52ch]">
-                  Chọn 2 đến 4 người chơi trên cùng thiết bị hoặc đấu Bot AI,
-                  chọn nhân vật và tùy chỉnh luật chơi.
+                  Chọn {MIN_PLAYERS} đến {MAX_PLAYERS} người chơi trên cùng
+                  thiết bị hoặc đấu Bot AI, chọn nhân vật và tùy chỉnh luật
+                  chơi.
                 </p>
               </div>
 
-              {/* Player Count Switcher */}
-              <div className="flex flex-col gap-1.5 shrink-0">
-                <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
-                  Số người chơi
-                </span>
-                <div className="grid grid-cols-3 gap-1.5 bg-[#12141a] p-1 border border-white/10 rounded-xl">
-                  {[2, 3, 4].map((count) => {
-                    const active = playerCount === count;
-                    return (
-                      <button
-                        key={count}
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => setPlayerCount(count)}
-                        className={`px-4 py-1.5 text-sm font-mono font-bold rounded-lg transition-all ${
-                          active
-                            ? "bg-[#f4f0e6] text-[#1c1917] shadow-sm"
-                            : "text-zinc-400 hover:text-zinc-100 hover:bg-white/5"
-                        }`}
-                      >
-                        {count}P
-                      </button>
-                    );
-                  })}
+              {/* Offline Slot Count Stepper & Add Slot */}
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 bg-[#12141a] px-2.5 py-1.5 rounded-xl border border-white/10">
+                  <span className="text-[11px] font-mono text-zinc-400 mr-1">
+                    Số người:
+                  </span>
+                  <button
+                    type="button"
+                    disabled={slots.length <= MIN_PLAYERS}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => removeOfflineSlot(slots.length - 1)}
+                    aria-label="Giảm số người chơi"
+                    className="w-7 h-7 rounded-lg bg-[#181b23] hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-zinc-200 transition-colors"
+                  >
+                    <Minus size={13} weight="bold" />
+                  </button>
+                  <span className="w-10 text-center font-mono text-sm font-extrabold text-[#f4f0e6]">
+                    {slots.length}/{MAX_PLAYERS}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={slots.length >= MAX_PLAYERS}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={addOfflineSlot}
+                    aria-label="Tăng số người chơi"
+                    className="w-7 h-7 rounded-lg bg-[#f4f0e6] hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-[#1c1917] transition-colors"
+                  >
+                    <Plus size={13} weight="bold" />
+                  </button>
                 </div>
               </div>
             </div>
 
-            {/* Player Slots */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 my-6">
-              {activeSlots.map((slot, index) => (
+            {/* Offline Player Slots (2-col on Desktop, compact when 5-8 players) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 my-5">
+              {slots.map((slot, index) => (
                 <div
                   key={slot.id}
-                  className="bg-[#12141a] border border-white/10 rounded-xl p-4 flex flex-col gap-3.5"
+                  className={`bg-[#12141a] border border-white/10 rounded-xl flex flex-col ${
+                    isOfflineCompact ? "p-3 gap-2.5" : "p-4 gap-3.5"
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <div
-                        className="w-11 h-12 rounded-xl flex items-center justify-center border border-white/15 bg-[#f4f0e6] shrink-0"
+                        className={`rounded-xl flex items-center justify-center border border-white/15 bg-[#f4f0e6] shrink-0 ${
+                          isOfflineCompact ? "w-9 h-10" : "w-11 h-12"
+                        }`}
                         style={{
                           boxShadow: `inset 0 -3px 0 ${slot.color}`,
                         }}
@@ -773,20 +862,20 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                           avatar={slot.avatar}
                           color={slot.color}
                           mode="portrait"
-                          size={30}
+                          size={isOfflineCompact ? 24 : 30}
                         />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <span
-                            className="w-2.5 h-2.5 rounded-full"
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
                             style={{ backgroundColor: slot.color }}
                           />
                           <span className="text-xs font-mono font-semibold uppercase tracking-wider text-zinc-300">
                             Người #{index + 1}
                           </span>
                         </div>
-                        <span className="text-[11px] text-zinc-500">
+                        <span className="text-[11px] text-zinc-500 truncate block">
                           {
                             CHARACTER_OPTIONS.find((c) => c.id === slot.avatar)
                               ?.label
@@ -795,37 +884,46 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => toggleBot(index)}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                        slot.isBot
-                          ? "bg-zinc-900 border-zinc-700 text-zinc-200 hover:bg-zinc-800"
-                          : "bg-[#2b7a4b]/20 border-[#2b7a4b]/50 text-emerald-300 hover:bg-[#2b7a4b]/30"
-                      }`}
-                    >
-                      {slot.isBot ? (
-                        <>
-                          <Robot size={14} weight="bold" />
-                          <span>Bot AI</span>
-                        </>
-                      ) : (
-                        <>
-                          <User size={14} weight="bold" />
-                          <span>Người</span>
-                        </>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => toggleBot(index)}
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                          slot.isBot
+                            ? "bg-zinc-900 border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+                            : "bg-[#2b7a4b]/20 border-[#2b7a4b]/50 text-emerald-300 hover:bg-[#2b7a4b]/30"
+                        }`}
+                      >
+                        {slot.isBot ? (
+                          <>
+                            <Robot size={13} weight="bold" />
+                            <span>Bot AI</span>
+                          </>
+                        ) : (
+                          <>
+                            <User size={13} weight="bold" />
+                            <span>Người</span>
+                          </>
+                        )}
+                      </button>
+
+                      {slots.length > MIN_PLAYERS && (
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => removeOfflineSlot(index)}
+                          title="Xóa slot này"
+                          aria-label={`Xóa người chơi ${index + 1}`}
+                          className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors"
+                        >
+                          <X size={14} weight="bold" />
+                        </button>
                       )}
-                    </button>
+                    </div>
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <label
-                      htmlFor={`monopoly-player-name-${slot.id}`}
-                      className="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500"
-                    >
-                      Tên người chơi
-                    </label>
                     <input
                       id={`monopoly-player-name-${slot.id}`}
                       type="text"
@@ -834,49 +932,68 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                       onChange={(e) =>
                         updateSlot(index, { name: e.target.value })
                       }
-                      className="w-full px-3 py-2 bg-[#181b23] border border-white/10 focus:border-[#d49e1c] focus:outline-none rounded-lg text-sm text-[#faf7ef] placeholder:text-zinc-600 transition-colors"
+                      aria-label={`Tên người chơi ${index + 1}`}
+                      className={`w-full px-3 bg-[#181b23] border border-white/10 focus:border-[#d49e1c] focus:outline-none rounded-lg text-sm text-[#faf7ef] placeholder:text-zinc-600 transition-colors ${
+                        isOfflineCompact ? "py-1.5" : "py-2"
+                      }`}
                       placeholder={`Người chơi ${index + 1}`}
                     />
                   </div>
 
-                  <div className="flex flex-col gap-1.5">
-                    <span className="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">
-                      Chọn nhân vật
-                    </span>
-                    <div className="grid grid-cols-6 gap-1.5">
-                      {CHARACTER_OPTIONS.map((opt) => {
-                        const selected = slot.avatar === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => updateSlot(index, { avatar: opt.id })}
-                            title={`${opt.label} — ${opt.role}`}
-                            aria-label={opt.label}
-                            className={`h-11 rounded-lg flex items-center justify-center border transition-all ${
-                              selected
-                                ? "border-[#f4f0e6] bg-[#f4f0e6] scale-[1.03] shadow-md"
-                                : "border-white/10 bg-[#181b23] hover:bg-white/10 opacity-75 hover:opacity-100"
-                            }`}
-                          >
-                            <CharacterSprite
-                              avatar={opt.id}
-                              color={slot.color}
-                              mode="portrait"
-                              size={24}
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
+                  {/* 8-Character Picker */}
+                  <div className="grid grid-cols-8 gap-1">
+                    {CHARACTER_OPTIONS.map((opt) => {
+                      const selected = slot.avatar === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => updateSlot(index, { avatar: opt.id })}
+                          title={`${opt.label} — ${opt.role}`}
+                          aria-label={opt.label}
+                          className={`rounded-lg flex items-center justify-center border transition-all ${
+                            isOfflineCompact ? "h-9" : "h-10"
+                          } ${
+                            selected
+                              ? "border-[#f4f0e6] bg-[#f4f0e6] scale-[1.03] shadow-md"
+                              : "border-white/10 bg-[#181b23] hover:bg-white/10 opacity-75 hover:opacity-100"
+                          }`}
+                        >
+                          <CharacterSprite
+                            avatar={opt.id}
+                            color={slot.color}
+                            mode="portrait"
+                            size={isOfflineCompact ? 19 : 22}
+                          />
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ))}
+
+              {/* Quick Add Slot Tile when under MAX_PLAYERS */}
+              {slots.length < MAX_PLAYERS && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={addOfflineSlot}
+                  className={`rounded-xl border border-dashed border-white/15 hover:border-[#d49e1c]/60 bg-[#12141a]/40 hover:bg-white/[0.04] text-zinc-400 hover:text-[#f4f0e6] flex items-center justify-center gap-2 text-xs font-semibold transition-all ${
+                    isOfflineCompact ? "min-h-[112px]" : "min-h-[140px]"
+                  }`}
+                >
+                  <Plus size={16} weight="bold" className="text-[#d49e1c]" />
+                  <span>
+                    Thêm người chơi / Bot ({slots.length}/{MAX_PLAYERS})
+                  </span>
+                </button>
+              )}
             </div>
 
             <HouseRulesSection
               settings={offlineSettings}
+              playerSlotCount={slots.length}
               onChange={setOfflineSettings}
             />
 
@@ -900,7 +1017,7 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                 className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#2b7a4b] hover:bg-[#23693f] active:translate-y-[1px] border-b-[4px] border-[#184e2e] text-[#faf7ef] font-bold text-sm flex items-center justify-center gap-2 shadow-[0_10px_24px_rgba(24,78,46,0.35)] transition-all whitespace-nowrap"
               >
                 <Play size={16} weight="fill" />
-                <span>Bắt đầu ván mới</span>
+                <span>Bắt đầu ván mới ({slots.length}P)</span>
               </button>
             </div>
           </div>
@@ -908,10 +1025,10 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
       )}
 
       {/* ==================================================================== */}
-      {/* TAB 2: ONLINE MODE (CREATE / JOIN OR WAITING ROOM) */}
+      {/* TAB 2: ONLINE MODE (CREATE / JOIN OR WAITING ROOM 2..8 SLOTS) */}
       {/* ==================================================================== */}
       {mode === "online" && (
-        <div className="bg-[#181b23]/95 border border-white/10 rounded-2xl p-5 sm:p-8 shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
+        <div className="bg-[#181b23]/95 border border-white/10 rounded-2xl p-5 sm:p-7 shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
           {/* ONLINE ENTRY (Create Room / Join Room by Code) */}
           {!isWaitingRoom && (
             <div className="flex flex-col gap-6">
@@ -924,7 +1041,7 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                 </h2>
                 <p className="text-sm text-zinc-400 mt-1.5 max-w-[54ch]">
                   Tạo phòng nhận mã 6 ký tự gửi bạn bè, hoặc nhập mã phòng để
-                  tham gia cùng tối đa 4 người/Bot.
+                  tham gia cùng tối đa {MAX_PLAYERS} người/Bot.
                 </p>
               </div>
 
@@ -932,7 +1049,11 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
               {online.error && (
                 <div className="px-4 py-3 rounded-xl bg-rose-950/60 border border-rose-800/70 text-rose-200 text-xs sm:text-sm flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
-                    <Warning size={17} weight="fill" className="shrink-0 text-rose-400" />
+                    <Warning
+                      size={17}
+                      weight="fill"
+                      className="shrink-0 text-rose-400"
+                    />
                     <span>{online.error}</span>
                   </div>
                   <button
@@ -946,7 +1067,7 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                 </div>
               )}
 
-              {/* Step 1: Player Profile (Name + Stylized Character) */}
+              {/* Step 1: Player Profile (Name + 8 Stylized Characters) */}
               <div className="p-4 sm:p-5 rounded-xl bg-[#12141a] border border-white/10 flex flex-col sm:flex-row items-start sm:items-center gap-4">
                 <div
                   className="w-16 h-18 rounded-2xl bg-[#f4f0e6] border-2 border-[#cfc6b4] flex items-center justify-center shrink-0 p-2"
@@ -984,9 +1105,9 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
 
                   <div className="flex flex-col gap-1.5">
                     <span className="text-[10.5px] font-mono uppercase tracking-wider text-zinc-400">
-                      Chọn nhân vật đại diện
+                      Chọn nhân vật đại diện ({CHARACTER_OPTIONS.length} mẫu)
                     </span>
-                    <div className="grid grid-cols-6 gap-1.5 max-w-sm">
+                    <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5 max-w-lg">
                       {CHARACTER_OPTIONS.map((opt) => {
                         const selected = onlineAvatar === opt.id;
                         return (
@@ -1019,16 +1140,20 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
 
               {/* Step 2: Create Room vs Join Room Split */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Create Room Card */}
                 <div className="p-5 rounded-xl bg-[#12141a] border border-white/10 flex flex-col justify-between gap-4">
                   <div>
                     <div className="flex items-center gap-2 text-sm font-bold text-[#faf7ef]">
-                      <Crown size={18} weight="fill" className="text-[#d49e1c]" />
+                      <Crown
+                        size={18}
+                        weight="fill"
+                        className="text-[#d49e1c]"
+                      />
                       <span>Tạo phòng mới (Chủ phòng)</span>
                     </div>
                     <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
-                      Mở bàn chơi riêng, toàn quyền chọn luật chơi, thêm Bot AI
-                      vào vị trí trống và bắt đầu trận đấu.
+                      Mở bàn mặc định 4 slot (có thể mở rộng lên tới{" "}
+                      {MAX_PLAYERS} slot trong phòng chờ), chọn luật chơi và
+                      thêm Bot AI.
                     </p>
                   </div>
 
@@ -1053,7 +1178,6 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                   </button>
                 </div>
 
-                {/* Join Room Card */}
                 <div className="p-5 rounded-xl bg-[#12141a] border border-white/10 flex flex-col justify-between gap-4">
                   <div className="flex flex-col gap-2.5">
                     <div className="flex items-center gap-2 text-sm font-bold text-[#faf7ef]">
@@ -1115,17 +1239,21 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
 
           {/* ONLINE WAITING ROOM */}
           {isWaitingRoom && online.roomCode && (
-            <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-5">
               {/* Room Code Banner */}
               <div className="bg-[#f4f0e6] text-[#1c1917] border-2 border-[#cfc6b4] rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="inline-flex items-center gap-1 text-[10.5px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#1e2d24] text-[#faf7ef]">
-                      <WifiHigh size={11} weight="bold" className="text-emerald-400" />
+                      <WifiHigh
+                        size={11}
+                        weight="bold"
+                        className="text-emerald-400"
+                      />
                       {online.role === "host" ? "Chủ phòng (Host)" : "Thành viên"}
                     </span>
-                    <span className="text-xs font-mono text-[#57534e]">
-                      {online.slots.length}/4 vị trí
+                    <span className="text-xs font-mono font-bold text-[#57534e]">
+                      {online.slots.length}/{online.maxPlayers} vị trí
                     </span>
                   </div>
                   <div className="flex items-baseline gap-3 mt-1.5">
@@ -1162,34 +1290,90 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                 </button>
               </div>
 
-              {/* 4 Player Slots in Waiting Room */}
+              {/* Waiting Room Players Header + Host Max Slot Stepper + Add Bot */}
               <div className="flex flex-col gap-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-mono font-bold uppercase tracking-[0.16em] text-zinc-300">
                     Danh sách người chơi trong phòng
                   </span>
-                  {online.role === "host" && online.slots.length < 4 && (
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={online.addBot}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#12141a] hover:bg-white/10 border border-white/15 text-xs font-semibold text-zinc-200 transition-colors"
-                    >
-                      <Plus size={13} weight="bold" />
-                      <Robot size={14} weight="bold" className="text-[#d49e1c]" />
-                      <span>Thêm Bot AI</span>
-                    </button>
+
+                  {online.role === "host" && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Dynamic Max Slots Control (2..8) */}
+                      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#12141a] border border-white/15">
+                        <span className="text-[11px] font-mono text-zinc-400">
+                          Số slot:
+                        </span>
+                        <button
+                          type="button"
+                          disabled={online.maxPlayers <= minOnlineMaxPlayers}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() =>
+                            online.updateMaxPlayers(online.maxPlayers - 1)
+                          }
+                          title={
+                            online.maxPlayers <= online.slots.length
+                              ? "Không thể giảm thấp hơn số người đang trong phòng"
+                              : "Giảm số slot"
+                          }
+                          aria-label="Giảm số slot phòng"
+                          className="w-6 h-6 rounded-md bg-[#181b23] hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-zinc-200 transition-colors"
+                        >
+                          <Minus size={12} weight="bold" />
+                        </button>
+                        <span className="w-5 text-center font-mono text-xs font-extrabold text-[#f4f0e6]">
+                          {online.maxPlayers}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={online.maxPlayers >= MAX_PLAYERS}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() =>
+                            online.updateMaxPlayers(online.maxPlayers + 1)
+                          }
+                          title={`Mở thêm slot (tối đa ${MAX_PLAYERS})`}
+                          aria-label="Tăng số slot phòng"
+                          className="w-6 h-6 rounded-md bg-[#f4f0e6] hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center text-[#1c1917] transition-colors"
+                        >
+                          <Plus size={12} weight="bold" />
+                        </button>
+                      </div>
+
+                      {online.slots.length < online.maxPlayers && (
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={online.addBot}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#12141a] hover:bg-white/10 border border-white/15 text-xs font-semibold text-zinc-200 transition-colors"
+                        >
+                          <Plus size={13} weight="bold" />
+                          <Robot
+                            size={14}
+                            weight="bold"
+                            className="text-[#d49e1c]"
+                          />
+                          <span>Thêm Bot AI</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {Array.from({ length: 4 }).map((_, idx) => {
+                {/* 2-Column Responsive Slot Grid (compact padding when 5–8 slots) */}
+                <div
+                  className={`grid grid-cols-1 sm:grid-cols-2 ${
+                    isOnlineCompact ? "gap-2" : "gap-3"
+                  }`}
+                >
+                  {Array.from({ length: online.maxPlayers }).map((_, idx) => {
                     const slot = online.slots[idx];
                     if (!slot) {
                       return (
                         <div
                           key={`empty-${idx}`}
-                          className="p-4 rounded-xl border border-dashed border-white/15 bg-[#12141a]/50 flex items-center justify-between gap-2 text-xs text-zinc-500"
+                          className={`rounded-xl border border-dashed border-white/15 bg-[#12141a]/50 flex items-center justify-between gap-2 text-xs text-zinc-500 ${
+                            isOnlineCompact ? "px-3 py-2.5" : "p-4"
+                          }`}
                         >
                           <span className="font-mono">
                             Slot #{idx + 1} · Đang chờ người chơi...
@@ -1214,15 +1398,19 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                     return (
                       <div
                         key={slot.id}
-                        className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                        className={`rounded-xl border flex items-center justify-between gap-3 ${
+                          isOnlineCompact ? "px-3 py-2" : "p-3.5"
+                        } ${
                           isMe
                             ? "bg-[#1e2330] border-[#d49e1c]/60"
                             : "bg-[#12141a] border-white/10"
                         }`}
                       >
-                        <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex items-center gap-2.5 min-w-0">
                           <div
-                            className="w-10 h-11 rounded-xl bg-[#f4f0e6] border border-black/15 flex items-center justify-center shrink-0"
+                            className={`rounded-xl bg-[#f4f0e6] border border-black/15 flex items-center justify-center shrink-0 ${
+                              isOnlineCompact ? "w-8 h-9" : "w-10 h-11"
+                            }`}
                             style={{
                               boxShadow: `inset 0 -3px 0 ${slot.color}`,
                             }}
@@ -1231,7 +1419,7 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                               avatar={slot.avatar}
                               color={slot.color}
                               mode="portrait"
-                              size={28}
+                              size={isOnlineCompact ? 22 : 28}
                             />
                           </div>
                           <div className="min-w-0">
@@ -1258,7 +1446,9 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                             </div>
                             <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-400 mt-0.5">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                              <span>{slot.isBot ? "Sẵn sàng (AI)" : "Đã kết nối"}</span>
+                              <span>
+                                {slot.isBot ? "Sẵn sàng (AI)" : "Đã kết nối"}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -1283,6 +1473,7 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
               {/* Synchronized House Rules (Editable for Host, Read-Only for Client) */}
               <HouseRulesSection
                 settings={online.roomSettings}
+                playerSlotCount={online.maxPlayers}
                 readOnly={online.role !== "host"}
                 onChange={online.updateRoomSettings}
               />
@@ -1302,16 +1493,16 @@ export const LobbySetup: React.FC<LobbySetupProps> = ({
                 {online.role === "host" ? (
                   <button
                     type="button"
-                    disabled={online.slots.length < 2}
+                    disabled={online.slots.length < MIN_PLAYERS}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={online.startOnlineGame}
                     className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#2b7a4b] hover:bg-[#23693f] disabled:opacity-40 disabled:cursor-not-allowed active:translate-y-[1px] border-b-[4px] border-[#184e2e] text-[#faf7ef] font-bold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap"
                   >
                     <Play size={16} weight="fill" />
                     <span>
-                      {online.slots.length < 2
-                        ? "Cần tối thiểu 2 người / Bot"
-                        : "Bắt đầu ván đấu"}
+                      {online.slots.length < MIN_PLAYERS
+                        ? `Cần tối thiểu ${MIN_PLAYERS} người / Bot`
+                        : `Bắt đầu ván đấu (${online.slots.length}P)`}
                     </span>
                   </button>
                 ) : (

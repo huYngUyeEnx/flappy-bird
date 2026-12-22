@@ -10,6 +10,8 @@ import {
   MAX_HOUSES_PER_PROPERTY,
   MAX_JAIL_TURNS,
   MAX_LOGS,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
   RAILROAD_TILE_IDS,
   UNMORTGAGE_RATE,
   UTILITY_TILE_IDS,
@@ -770,7 +772,12 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         chanceDeckOrder,
         communityDeckOrder,
       } = action.payload;
-      if (setupPlayers.length < 2) return state;
+      if (
+        setupPlayers.length < MIN_PLAYERS ||
+        setupPlayers.length > MAX_PLAYERS
+      ) {
+        return state;
+      }
 
       const activeSettings: GameSettings = {
         ...DEFAULT_GAME_SETTINGS,

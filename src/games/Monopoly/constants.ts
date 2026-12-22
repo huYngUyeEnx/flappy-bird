@@ -8,6 +8,9 @@ import {
 } from "./types";
 
 export const BOARD_SIZE = 40;
+export const MIN_PLAYERS = 2;
+export const DEFAULT_MAX_PLAYERS = 4;
+export const MAX_PLAYERS = 8;
 export const STARTING_MONEY = 1500;
 export const GO_SALARY = 200;
 export const JAIL_TILE_ID = 10;

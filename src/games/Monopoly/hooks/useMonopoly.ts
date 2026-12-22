@@ -4,6 +4,8 @@ import {
   CHANCE_CARDS,
   COMMUNITY_CHEST_CARDS,
   DEFAULT_GAME_SETTINGS,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
 } from "../constants";
 import { getBotDecision } from "../engine/botAI";
 import { createInitialGameState, gameReducer } from "../engine/gameReducer";
@@ -67,7 +69,11 @@ function isValidSavedGameState(raw: unknown): raw is GameState {
   if (!candidate.phase || !validResumePhases.includes(candidate.phase)) {
     return false;
   }
-  if (!Array.isArray(candidate.players) || candidate.players.length < 2) {
+  if (
+    !Array.isArray(candidate.players) ||
+    candidate.players.length < MIN_PLAYERS ||
+    candidate.players.length > MAX_PLAYERS
+  ) {
     return false;
   }
   if (

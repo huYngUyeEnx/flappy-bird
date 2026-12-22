@@ -5,6 +5,9 @@ import {
   CHANCE_CARDS,
   COMMUNITY_CHEST_CARDS,
   DEFAULT_GAME_SETTINGS,
+  DEFAULT_MAX_PLAYERS,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
 } from "../constants";
 import { getBotDecision } from "../engine/botAI";
 import { createInitialGameState, gameReducer } from "../engine/gameReducer";
@@ -12,6 +15,7 @@ import { getSupabaseClient } from "../engine/supabaseClient";
 import {
   CHARACTER_OPTIONS,
   PLAYER_COLORS,
+  resolveCharacterId,
 } from "../components/CharacterSprite";
 import {
   Card,
@@ -37,12 +41,19 @@ const BOT_THINK_DELAY_MS = 700;
 const JOIN_RETRY_MS = 1500;
 const JOIN_TIMEOUT_MS = 10000;
 
-const SLOT_IDS: readonly string[] = ["p1", "p2", "p3", "p4"] as const;
+const SLOT_IDS: readonly string[] = Array.from(
+  { length: MAX_PLAYERS },
+  (_, idx) => `p${idx + 1}`
+);
 const BOT_NAMES: readonly string[] = [
   "Bot Minh",
   "Bot Lan",
   "Bot Hùng",
   "Bot An",
+  "Bot Vy",
+  "Bot Khoa",
+  "Bot Nhi",
+  "Bot Đạt",
 ] as const;
 
 const ALLOWED_CLIENT_ACTION_TYPES: ReadonlySet<GameAction["type"]> = new Set([
@@ -75,6 +86,7 @@ type RealtimeMessage =
         assignedPlayerId: string;
         roomCode: string;
         slots: OnlineRoomSlot[];
+        maxPlayers: number;
         settings: GameSettings;
         state: GameState;
         rollCount: number;
@@ -89,6 +101,7 @@ type RealtimeMessage =
       type: "SYNC_LOBBY";
       payload: {
         slots: OnlineRoomSlot[];
+        maxPlayers: number;
         settings: GameSettings;
       };
     }
@@ -185,13 +198,18 @@ function buildPositionMap(players: Player[]): Record<string, number> {
   return map;
 }
 
-function pickNextSlotIdentity(existing: OnlineRoomSlot[]): {
+function pickNextSlotIdentity(
+  existing: OnlineRoomSlot[],
+  requestedAvatar?: string
+): {
   id: string;
   color: string;
+  avatar: string;
   slotIndex: number;
 } {
   const usedIds = new Set(existing.map((s) => s.id));
   const usedColors = new Set(existing.map((s) => s.color));
+  const usedAvatars = new Set(existing.map((s) => resolveCharacterId(s.avatar)));
 
   let id = `p${existing.length + 1}`;
   let slotIndex = existing.length;
@@ -211,7 +229,19 @@ function pickNextSlotIdentity(existing: OnlineRoomSlot[]): {
     }
   }
 
-  return { id, color, slotIndex };
+  const normalizedRequested = requestedAvatar
+    ? resolveCharacterId(requestedAvatar)
+    : null;
+  let avatar: string;
+  if (normalizedRequested && !usedAvatars.has(normalizedRequested)) {
+    avatar = normalizedRequested;
+  } else {
+    avatar =
+      CHARACTER_OPTIONS.find((c) => !usedAvatars.has(c.id))?.id ??
+      CHARACTER_OPTIONS[slotIndex % CHARACTER_OPTIONS.length].id;
+  }
+
+  return { id, color, avatar, slotIndex };
 }
 
 export interface OnlineProfileInput {
@@ -225,6 +255,7 @@ export interface UseOnlineMonopolyReturn {
   roomCode: string | null;
   localPlayerId: string | null;
   slots: OnlineRoomSlot[];
+  maxPlayers: number;
   roomSettings: GameSettings;
   error: string | null;
   hostDisconnectedReason: string | null;
@@ -243,6 +274,7 @@ export interface UseOnlineMonopolyReturn {
   clearError: () => void;
   addBot: () => void;
   removeBot: (slotId: string) => void;
+  updateMaxPlayers: (nextMax: number) => void;
   updateRoomSettings: (next: GameSettings) => void;
   startOnlineGame: () => void;
   convertPlayerToBot: (playerId: string) => void;
@@ -271,6 +303,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [localPlayerId, setLocalPlayerId] = useState<string | null>(null);
   const [slots, setSlots] = useState<OnlineRoomSlot[]>([]);
+  const [maxPlayers, setMaxPlayers] = useState<number>(DEFAULT_MAX_PLAYERS);
   const [roomSettings, setRoomSettings] = useState<GameSettings>(() => ({
     ...DEFAULT_GAME_SETTINGS,
   }));
@@ -300,6 +333,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
 
   const stateRef = useRef<GameState>(state);
   const slotsRef = useRef<OnlineRoomSlot[]>(slots);
+  const maxPlayersRef = useRef<number>(maxPlayers);
   const roomSettingsRef = useRef<GameSettings>(roomSettings);
   const roleRef = useRef<OnlineRole>(role);
   const roomCodeRef = useRef<string | null>(roomCode);
@@ -308,6 +342,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
 
   stateRef.current = state;
   slotsRef.current = slots;
+  maxPlayersRef.current = maxPlayers;
   roomSettingsRef.current = roomSettings;
   roleRef.current = role;
   roomCodeRef.current = roomCode;
@@ -511,6 +546,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
         type: "SYNC_LOBBY",
         payload: {
           slots,
+          maxPlayers,
           settings: roomSettings,
         },
       });
@@ -524,7 +560,16 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
         },
       });
     }
-  }, [role, status, state, slots, roomSettings, rollCount, sendBroadcast]);
+  }, [
+    role,
+    status,
+    state,
+    slots,
+    maxPlayers,
+    roomSettings,
+    rollCount,
+    sendBroadcast,
+  ]);
 
   // Host: handle when a client disconnects or leaves the room
   const handleClientDisconnect = useCallback((clientId: string) => {
@@ -578,6 +623,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
                 assignedPlayerId: existingPlayerId,
                 roomCode: roomCodeRef.current ?? "",
                 slots: currentSlots,
+                maxPlayers: maxPlayersRef.current,
                 settings: roomSettingsRef.current,
                 state: stateRef.current,
                 rollCount: rollCountRef.current,
@@ -595,16 +641,20 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
             return;
           }
 
-          if (currentSlots.length >= 4) {
+          const currentMax = maxPlayersRef.current;
+          if (currentSlots.length >= currentMax) {
             sendBroadcast({
               type: "JOIN_REJECTED",
               targetClientId: senderClientId,
-              payload: { reason: "Phòng đã đủ tối đa 4 người chơi." },
+              payload: {
+                reason: `Phòng đã đầy (${currentSlots.length}/${currentMax} người).`,
+              },
             });
             return;
           }
 
-          const { id, color, slotIndex } = pickNextSlotIdentity(currentSlots);
+          const { id, color, avatar: assignedAvatar, slotIndex } =
+            pickNextSlotIdentity(currentSlots, avatar);
           const cleanName =
             name.trim().slice(0, 18) || `Người chơi ${slotIndex + 1}`;
 
@@ -612,7 +662,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
             id,
             peerId: senderClientId,
             name: cleanName,
-            avatar,
+            avatar: assignedAvatar,
             color,
             isBot: false,
             isHost: false,
@@ -631,6 +681,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
               assignedPlayerId: id,
               roomCode: roomCodeRef.current ?? "",
               slots: nextSlots,
+              maxPlayers: currentMax,
               settings: roomSettingsRef.current,
               state: stateRef.current,
               rollCount: rollCountRef.current,
@@ -745,6 +796,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
             setRoomCode(code);
             setLocalPlayerId("p1");
             setSlots([hostSlot]);
+            setMaxPlayers(DEFAULT_MAX_PLAYERS);
             setRoomSettings({ ...DEFAULT_GAME_SETTINGS });
             setStatus("waiting");
           } else if (subStatus === "CHANNEL_ERROR" || subStatus === "TIMED_OUT") {
@@ -843,6 +895,15 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
               setLocalPlayerId(payload.payload.assignedPlayerId);
               setRoomCode(payload.payload.roomCode || normalized);
               setSlots(payload.payload.slots);
+              setMaxPlayers(
+                Math.min(
+                  MAX_PLAYERS,
+                  Math.max(
+                    MIN_PLAYERS,
+                    payload.payload.maxPlayers ?? DEFAULT_MAX_PLAYERS
+                  )
+                )
+              );
               setRoomSettings(payload.payload.settings);
               setRollCount(payload.payload.rollCount);
               dispatch({
@@ -870,6 +931,15 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
             case "SYNC_LOBBY": {
               if (!joinedAcceptedRef.current) return;
               setSlots(payload.payload.slots);
+              setMaxPlayers(
+                Math.min(
+                  MAX_PLAYERS,
+                  Math.max(
+                    MIN_PLAYERS,
+                    payload.payload.maxPlayers ?? DEFAULT_MAX_PLAYERS
+                  )
+                )
+              );
               setRoomSettings(payload.payload.settings);
               break;
             }
@@ -977,6 +1047,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     setRoomCode(null);
     setLocalPlayerId(null);
     setSlots([]);
+    setMaxPlayers(DEFAULT_MAX_PLAYERS);
     setRoomSettings({ ...DEFAULT_GAME_SETTINGS });
     setError(null);
     setHostDisconnectedReason(null);
@@ -997,18 +1068,18 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
       return;
     }
     setSlots((prev) => {
-      if (prev.length >= 4) return prev;
-      const { id, color, slotIndex } = pickNextSlotIdentity(prev);
-      const usedAvatars = new Set(prev.map((s) => s.avatar));
-      const pickedAvatar =
-        CHARACTER_OPTIONS.find((c) => !usedAvatars.has(c.id))?.id ??
-        CHARACTER_OPTIONS[slotIndex % CHARACTER_OPTIONS.length].id;
+      if (prev.length >= maxPlayersRef.current) return prev;
+      const { id, color, avatar, slotIndex } = pickNextSlotIdentity(prev);
+      const usedNames = new Set(prev.map((s) => s.name));
+      const botName =
+        BOT_NAMES.find((n) => !usedNames.has(n)) ??
+        BOT_NAMES[slotIndex % BOT_NAMES.length];
 
       const botSlot: OnlineRoomSlot = {
         id,
         peerId: null,
-        name: BOT_NAMES[slotIndex % BOT_NAMES.length],
-        avatar: pickedAvatar,
+        name: botName,
+        avatar,
         color,
         isBot: true,
         isHost: false,
@@ -1027,6 +1098,15 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     );
   }, []);
 
+  const updateMaxPlayers = useCallback((nextMax: number) => {
+    if (roleRef.current !== "host" || stateRef.current.phase !== "LOBBY") {
+      return;
+    }
+    const minAllowed = Math.max(MIN_PLAYERS, slotsRef.current.length);
+    const clamped = Math.min(MAX_PLAYERS, Math.max(minAllowed, nextMax));
+    setMaxPlayers(clamped);
+  }, []);
+
   const updateRoomSettings = useCallback((next: GameSettings) => {
     if (roleRef.current !== "host" || stateRef.current.phase !== "LOBBY") {
       return;
@@ -1039,7 +1119,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
       return;
     }
     const currentSlots = slotsRef.current;
-    if (currentSlots.length < 2) return;
+    if (currentSlots.length < MIN_PLAYERS) return;
 
     const players: PlayerSetupInput[] = currentSlots.map((slot) => ({
       id: slot.id,
@@ -1173,6 +1253,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     roomCode,
     localPlayerId,
     slots,
+    maxPlayers,
     roomSettings,
     error,
     hostDisconnectedReason,
@@ -1191,6 +1272,7 @@ export function useOnlineMonopoly(): UseOnlineMonopolyReturn {
     clearError,
     addBot,
     removeBot,
+    updateMaxPlayers,
     updateRoomSettings,
     startOnlineGame,
     convertPlayerToBot,

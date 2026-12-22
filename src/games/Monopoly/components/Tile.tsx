@@ -1,5 +1,4 @@
 import React from "react";
-import { motion } from "motion/react";
 import {
   ArrowRight,
   Car,
@@ -43,6 +42,15 @@ interface TileProps {
 }
 
 type BoardSide = "CORNER" | "BOTTOM" | "LEFT" | "TOP" | "RIGHT";
+export type TileOrientation = "corner" | "horizontal" | "vertical";
+
+export interface PawnLayout {
+  leftPct: number;
+  topPct: number;
+  sizePx: number;
+  zIndex: number;
+  zOffsetPx: number;
+}
 
 function getBoardSide(tileId: number): BoardSide {
   if (tileId === 0 || tileId === 10 || tileId === 20 || tileId === 30) {
@@ -54,41 +62,242 @@ function getBoardSide(tileId: number): BoardSide {
   return "RIGHT";
 }
 
-/** Returns non-overlapping (x%, y%) offsets when 1..4 players share a tile */
-function getTokenOffset(
-  index: number,
-  total: number,
-  isHorizontalSide: boolean
-): { x: string; y: string } {
-  if (total <= 1) return { x: "0%", y: "0%" };
-  if (total === 2) {
-    return isHorizontalSide
-      ? index === 0
-        ? { x: "-24%", y: "2%" }
-        : { x: "24%", y: "-4%" }
-      : index === 0
-        ? { x: "-24%", y: "6%" }
-        : { x: "24%", y: "-6%" };
+function getTileOrientation(side: BoardSide): TileOrientation {
+  if (side === "CORNER") return "corner";
+  if (side === "TOP" || side === "BOTTOM") return "horizontal";
+  return "vertical";
+}
+
+function distributeAcross(count: number, minPct: number, maxPct: number): number[] {
+  if (count <= 1) return [(minPct + maxPct) / 2];
+  const step = (maxPct - minPct) / (count - 1);
+  return Array.from({ length: count }, (_, i) => minPct + i * step);
+}
+
+/**
+ * Pure pawn layout calculator returning percentage coordinates inside the tile,
+ * dynamic sprite size, and depth layering (zIndex + 2.5D translateZ offset).
+ */
+export function getPawnLayout(
+  slotIndex: number,
+  totalPlayers: number,
+  tileOrientation: TileOrientation,
+  side: BoardSide = "CORNER",
+  isActivePlayer = false
+): PawnLayout {
+  const safeTotal = Math.max(1, totalPlayers);
+  const idx = Math.max(0, Math.min(slotIndex, safeTotal - 1));
+  const activeBonusZ = isActivePlayer ? 40 : 0;
+  const activeBonusZ3D = isActivePlayer ? 2.5 : 0;
+
+  // =========================================================================
+  // 1. CORNER TILES (GO, JAIL, FREE PARKING, GO TO JAIL)
+  // =========================================================================
+  if (tileOrientation === "corner") {
+    if (safeTotal === 1) {
+      return {
+        leftPct: 50,
+        topPct: 56,
+        sizePx: 32,
+        zIndex: 15 + activeBonusZ,
+        zOffsetPx: 2 + activeBonusZ3D,
+      };
+    }
+
+    if (safeTotal === 2) {
+      const xs = [30, 70];
+      return {
+        leftPct: xs[idx],
+        topPct: idx === 0 ? 54 : 58,
+        sizePx: 27,
+        zIndex: 15 + idx + activeBonusZ,
+        zOffsetPx: 2 + idx * 2 + activeBonusZ3D,
+      };
+    }
+
+    if (safeTotal <= 4) {
+      const topCount = 2;
+      const isBottomRow = idx >= topCount;
+      const row = isBottomRow ? 1 : 0;
+      const col = isBottomRow ? idx - topCount : idx;
+      const rowCount = isBottomRow ? safeTotal - topCount : topCount;
+      const xs = distributeAcross(rowCount, 26, 74);
+      const topPct = row === 0 ? 28 : 74;
+
+      return {
+        leftPct: xs[col],
+        topPct,
+        sizePx: 24,
+        zIndex: 10 + row * 10 + col + activeBonusZ,
+        zOffsetPx: 1 + row * 4 + activeBonusZ3D,
+      };
+    }
+
+    // 5..8 players on Corner: 2 rows x up to 4 columns flanking the center title band
+    const topRowCount = Math.ceil(safeTotal / 2); // 5->3, 6->3, 7->4, 8->4
+    const bottomRowCount = safeTotal - topRowCount;
+    const isBottomRow = idx >= topRowCount;
+    const row = isBottomRow ? 1 : 0;
+    const col = isBottomRow ? idx - topRowCount : idx;
+    const colsInThisRow = isBottomRow ? bottomRowCount : topRowCount;
+
+    const xMin = colsInThisRow >= 4 ? 16 : 22;
+    const xMax = colsInThisRow >= 4 ? 84 : 78;
+    const xs = distributeAcross(colsInThisRow, xMin, xMax);
+    const topPct = row === 0 ? 25 : 77;
+    const sizePx = safeTotal <= 6 ? 21 : 19;
+
+    return {
+      leftPct: xs[col],
+      topPct,
+      sizePx,
+      zIndex: 10 + row * 10 + col + activeBonusZ,
+      zOffsetPx: 1 + row * 4.5 + activeBonusZ3D,
+    };
   }
-  if (total === 3) {
-    const map = [
-      { x: "-26%", y: "10%" },
-      { x: "26%", y: "10%" },
-      { x: "0%", y: "-16%" },
-    ];
-    return map[index] ?? { x: "0%", y: "0%" };
+
+  // =========================================================================
+  // 2. HORIZONTAL EDGE TILES (TOP row 21..29 & BOTTOM row 1..9)
+  // Color band sits at top for BOTTOM row, at bottom for TOP row
+  // =========================================================================
+  if (tileOrientation === "horizontal") {
+    const yMin = side === "TOP" ? 19 : 34;
+    const yMax = side === "TOP" ? 66 : 82;
+    const yMid = (yMin + yMax) / 2;
+
+    if (safeTotal === 1) {
+      return {
+        leftPct: 50,
+        topPct: yMid,
+        sizePx: 28,
+        zIndex: 15 + activeBonusZ,
+        zOffsetPx: 2 + activeBonusZ3D,
+      };
+    }
+
+    if (safeTotal === 2) {
+      const coords = [
+        { left: 30, top: yMid - 4 },
+        { left: 70, top: yMid + 5 },
+      ];
+      return {
+        leftPct: coords[idx].left,
+        topPct: coords[idx].top,
+        sizePx: 24,
+        zIndex: 15 + idx + activeBonusZ,
+        zOffsetPx: 2 + idx * 2 + activeBonusZ3D,
+      };
+    }
+
+    if (safeTotal <= 4) {
+      const topRowCount = 2;
+      const isBottomRow = idx >= topRowCount;
+      const row = isBottomRow ? 1 : 0;
+      const col = isBottomRow ? idx - topRowCount : idx;
+      const colsInThisRow = isBottomRow ? safeTotal - topRowCount : topRowCount;
+      const xs = distributeAcross(colsInThisRow, 28, 72);
+      const topPct = row === 0 ? yMin + 6 : yMax - 4;
+
+      return {
+        leftPct: xs[col],
+        topPct,
+        sizePx: 21,
+        zIndex: 10 + row * 10 + col + activeBonusZ,
+        zOffsetPx: 1 + row * 4 + activeBonusZ3D,
+      };
+    }
+
+    // 5..8 players on TOP/BOTTOM tiles: 2 rows x up to 4 cols inside body below/above color band
+    const topRowCount = Math.ceil(safeTotal / 2);
+    const bottomRowCount = safeTotal - topRowCount;
+    const isBottomRow = idx >= topRowCount;
+    const row = isBottomRow ? 1 : 0;
+    const col = isBottomRow ? idx - topRowCount : idx;
+    const colsInThisRow = isBottomRow ? bottomRowCount : topRowCount;
+
+    const xMin = colsInThisRow >= 4 ? 15 : 20;
+    const xMax = colsInThisRow >= 4 ? 85 : 80;
+    const xs = distributeAcross(colsInThisRow, xMin, xMax);
+    const topPct = row === 0 ? yMin + 4 : yMax - 2;
+    const sizePx = safeTotal <= 6 ? 18 : 16;
+
+    return {
+      leftPct: xs[col],
+      topPct,
+      sizePx,
+      zIndex: 10 + row * 10 + col + activeBonusZ,
+      zOffsetPx: 1 + row * 4.5 + activeBonusZ3D,
+    };
   }
-  const map = [
-    { x: "-24%", y: "-14%" },
-    { x: "24%", y: "-14%" },
-    { x: "-24%", y: "14%" },
-    { x: "24%", y: "14%" },
-  ];
-  return map[index % 4];
+
+  // =========================================================================
+  // 3. VERTICAL EDGE TILES (LEFT col 11..19 & RIGHT col 31..39)
+  // Color band sits at right for LEFT col, at left for RIGHT col
+  // =========================================================================
+  const xMinSafe = side === "RIGHT" ? 30 : 16;
+  const xMaxSafe = side === "RIGHT" ? 84 : 70;
+  const xMidSafe = (xMinSafe + xMaxSafe) / 2;
+
+  if (safeTotal === 1) {
+    return {
+      leftPct: xMidSafe,
+      topPct: 54,
+      sizePx: 28,
+      zIndex: 15 + activeBonusZ,
+      zOffsetPx: 2 + activeBonusZ3D,
+    };
+  }
+
+  if (safeTotal === 2) {
+    const xs = distributeAcross(2, xMinSafe + 6, xMaxSafe - 6);
+    return {
+      leftPct: xs[idx],
+      topPct: idx === 0 ? 50 : 58,
+      sizePx: 24,
+      zIndex: 15 + idx + activeBonusZ,
+      zOffsetPx: 2 + idx * 2 + activeBonusZ3D,
+    };
+  }
+
+  if (safeTotal <= 4) {
+    const topRowCount = 2;
+    const isBottomRow = idx >= topRowCount;
+    const row = isBottomRow ? 1 : 0;
+    const col = isBottomRow ? idx - topRowCount : idx;
+    const colsInThisRow = isBottomRow ? safeTotal - topRowCount : topRowCount;
+    const xs = distributeAcross(colsInThisRow, xMinSafe + 6, xMaxSafe - 6);
+    const topPct = row === 0 ? 30 : 72;
+
+    return {
+      leftPct: xs[col],
+      topPct,
+      sizePx: 21,
+      zIndex: 10 + row * 10 + col + activeBonusZ,
+      zOffsetPx: 1 + row * 4 + activeBonusZ3D,
+    };
+  }
+
+  // 5..8 players on LEFT/RIGHT tiles: up to 4 rows x 2 columns avoiding inner color strip
+  const rowCount = Math.ceil(safeTotal / 2); // 5-6 -> 3 rows, 7-8 -> 4 rows
+  const row = Math.floor(idx / 2);
+  const col = idx % 2;
+  const colsInThisRow =
+    row === rowCount - 1 && safeTotal % 2 === 1 ? 1 : 2;
+  const xs = distributeAcross(colsInThisRow, xMinSafe + 6, xMaxSafe - 6);
+  const ys = distributeAcross(rowCount, 18, 84);
+  const sizePx = safeTotal <= 6 ? 18 : 16;
+
+  return {
+    leftPct: xs[col],
+    topPct: ys[row] ?? 50,
+    sizePx,
+    zIndex: 10 + row * 10 + col + activeBonusZ,
+    zOffsetPx: 1 + row * 3 + activeBonusZ3D,
+  };
 }
 
 function renderTileGlyph(tile: TileData, isCorner: boolean) {
-  const cornerSize = 20;
+  const cornerSize = 18;
   const edgeSize = 15;
   switch (tile.type) {
     case "GO":
@@ -243,8 +452,10 @@ export const Tile: React.FC<TileProps> = ({
   onSelect,
 }) => {
   const side = getBoardSide(tile.id);
+  const orientation = getTileOrientation(side);
   const isCorner = side === "CORNER";
   const isHorizontalSide = side === "LEFT" || side === "RIGHT";
+  const isCrowdedCorner = isCorner && playersHere.length >= 3;
   const colorMeta = tile.colorGroup ? COLOR_GROUPS[tile.colorGroup] : null;
   const isMortgaged = property?.isMortgaged ?? false;
   const houses = property?.houses ?? 0;
@@ -275,15 +486,6 @@ export const Tile: React.FC<TileProps> = ({
         opacity: isMortgaged ? 0.35 : 0.95,
       }
     : undefined;
-
-  // Responsive figurine scale tuned to 1.55fr corners & wider side tiles
-  const spriteSize = isCorner
-    ? playersHere.length > 2
-      ? 26
-      : 34
-    : playersHere.length > 2
-      ? 24
-      : 31;
 
   // Position mini-3D buildings right over the color band facing center
   const buildingAnchorClass =
@@ -352,46 +554,64 @@ export const Tile: React.FC<TileProps> = ({
         <div
           className={`flex-1 flex flex-col items-center justify-center min-w-0 min-h-0 ${
             isCorner
-              ? "gap-1 px-1 py-1.5 sm:px-2 sm:py-2"
+              ? "px-1 py-1 sm:px-1.5"
               : isHorizontalSide
                 ? "gap-0.5 px-1 py-0.5 sm:px-1.5"
                 : "justify-between px-0.5 py-1 sm:px-1 sm:py-1.5"
           }`}
         >
-          {renderTileGlyph(tile, isCorner)}
+          {/* On crowded corners (e.g. GO with 5-8 players), render a crisp readable center badge between the 2 pawn rows */}
+          {isCrowdedCorner ? (
+            <div className="flex flex-col items-center justify-center px-1.5 py-0.5 rounded-md bg-[#f4f0e6]/90 border border-[#cfc6b4]/90 shadow-sm max-w-full">
+              <span className="text-[7.5px] sm:text-[9.5px] lg:text-[10.5px] font-extrabold uppercase tracking-tight text-[#1c1917] leading-tight truncate max-w-full">
+                {displayName}
+              </span>
+              {cornerSubtext && (
+                <span
+                  className={`text-[7px] sm:text-[8.5px] lg:text-[9.5px] font-mono font-extrabold leading-tight ${cornerSubtext.className}`}
+                >
+                  {cornerSubtext.text}
+                </span>
+              )}
+            </div>
+          ) : (
+            <>
+              {renderTileGlyph(tile, isCorner)}
 
-          <span
-            className={`text-center leading-[1.12] tracking-tight w-full ${
-              isMortgaged
-                ? "text-[#78716c] line-through font-medium"
-                : "text-[#1c1917]"
-            } ${
-              isCorner
-                ? "text-[9px] sm:text-[11px] lg:text-[12px] font-extrabold uppercase tracking-wide"
-                : isHorizontalSide
-                  ? "text-[8.5px] sm:text-[10.5px] lg:text-[11.5px] font-bold truncate"
-                  : "text-[8px] sm:text-[10px] lg:text-[11px] font-bold line-clamp-2"
-            }`}
-          >
-            {displayName}
-          </span>
+              <span
+                className={`text-center leading-[1.12] tracking-tight w-full ${
+                  isMortgaged
+                    ? "text-[#78716c] line-through font-medium"
+                    : "text-[#1c1917]"
+                } ${
+                  isCorner
+                    ? "text-[9px] sm:text-[11px] lg:text-[12px] font-extrabold uppercase tracking-wide mt-0.5"
+                    : isHorizontalSide
+                      ? "text-[8.5px] sm:text-[10.5px] lg:text-[11.5px] font-bold truncate"
+                      : "text-[8px] sm:text-[10px] lg:text-[11px] font-bold line-clamp-2"
+                }`}
+              >
+                {displayName}
+              </span>
 
-          {/* Price / Tax / Corner Subtext */}
-          {tile.price !== undefined ? (
-            <span className="text-[8.5px] sm:text-[10.5px] lg:text-[11px] font-mono font-extrabold tabular-nums text-[#292524] leading-none">
-              ${tile.price}
-            </span>
-          ) : tile.taxAmount !== undefined ? (
-            <span className="text-[8.5px] sm:text-[10.5px] lg:text-[11px] font-mono font-extrabold tabular-nums text-[#b91c1c] leading-none">
-              -${tile.taxAmount}
-            </span>
-          ) : cornerSubtext ? (
-            <span
-              className={`text-[7.5px] sm:text-[9px] lg:text-[10px] font-mono font-extrabold tracking-tight leading-none ${cornerSubtext.className}`}
-            >
-              {cornerSubtext.text}
-            </span>
-          ) : null}
+              {/* Price / Tax / Corner Subtext */}
+              {tile.price !== undefined ? (
+                <span className="text-[8.5px] sm:text-[10.5px] lg:text-[11px] font-mono font-extrabold tabular-nums text-[#292524] leading-none">
+                  ${tile.price}
+                </span>
+              ) : tile.taxAmount !== undefined ? (
+                <span className="text-[8.5px] sm:text-[10.5px] lg:text-[11px] font-mono font-extrabold tabular-nums text-[#b91c1c] leading-none">
+                  -${tile.taxAmount}
+                </span>
+              ) : cornerSubtext ? (
+                <span
+                  className={`text-[7.5px] sm:text-[9px] lg:text-[10px] font-mono font-extrabold tracking-tight leading-none mt-0.5 ${cornerSubtext.className}`}
+                >
+                  {cornerSubtext.text}
+                </span>
+              ) : null}
+            </>
+          )}
         </div>
 
         {/* Owner Signature Strip along outer edge */}
@@ -446,47 +666,50 @@ export const Tile: React.FC<TileProps> = ({
         </span>
       )}
 
-      {/* Standing 2.5D Stylized Character Figurines */}
+      {/* Standing 2.5D Stylized Character Figurines — Strictly Separated 2-Layer DOM */}
       {playersHere.length > 0 && (
         <div
-          className="absolute inset-0 flex items-center justify-center pointer-events-none z-20"
+          className="absolute inset-0 pointer-events-none z-20"
           style={{ transformStyle: "preserve-3d" }}
         >
           {playersHere.map((player, idx) => {
-            const offset = getTokenOffset(
+            const isCurrent = player.id === currentPlayerId;
+            const layout = getPawnLayout(
               idx,
               playersHere.length,
-              isHorizontalSide
+              orientation,
+              side,
+              isCurrent
             );
-            const isCurrent = player.id === currentPlayerId;
+
             return (
-              <motion.div
+              /* LAYER 1: Plain Positioning Wrapper (NO motion, NO rotateX/scaleX) */
+              <div
                 key={player.id}
-                layoutId={`monopoly-character-${player.id}`}
-                transition={{
-                  type: "spring",
-                  stiffness: 420,
-                  damping: 32,
-                }}
-                className="absolute"
+                className="absolute pointer-events-none"
                 style={{
-                  transform: `translate(${offset.x}, ${offset.y})`,
+                  left: `${layout.leftPct}%`,
+                  top: `${layout.topPct}%`,
+                  zIndex: layout.zIndex,
                   transformStyle: "preserve-3d",
-                  zIndex: isCurrent ? 30 : 20 + idx,
+                  transform: is3D
+                    ? `translate(-50%, -50%) translateZ(${layout.zOffsetPx}px)`
+                    : "translate(-50%, -50%)",
                 }}
               >
+                {/* LAYER 2: CharacterSprite (owns rotateX(-22deg), scaleX facing, hop & idle bobbing) */}
                 <CharacterSprite
                   avatar={player.avatar}
                   color={player.color}
                   name={player.name}
                   mode="board"
-                  size={spriteSize}
+                  size={layout.sizePx}
                   position={tile.id}
                   is3D={is3D}
                   isActiveTurn={isCurrent}
                   isMoving={isCurrent && isMovingPhase}
                 />
-              </motion.div>
+              </div>
             );
           })}
         </div>

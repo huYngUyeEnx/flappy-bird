@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   Buildings,
+  CaretDown,
   House,
   Key,
   LockSimple,
@@ -37,8 +38,20 @@ export const PlayerPanel: React.FC<PlayerPanelProps> = ({
   isOnlineHost = false,
   onConvertPlayerToBot,
 }) => {
+  const isCompactMode = state.players.length > 4;
+  const [expandedPlayerIds, setExpandedPlayerIds] = useState<
+    Record<string, boolean>
+  >({});
+
+  const toggleExpandPlayer = (playerId: string) => {
+    setExpandedPlayerIds((prev) => ({
+      ...prev,
+      [playerId]: !prev[playerId],
+    }));
+  };
+
   return (
-    <div className="flex flex-col gap-2.5 w-full">
+    <div className="flex flex-col gap-2 w-full">
       <div className="flex items-center justify-between px-1">
         <span className="text-[11px] font-mono uppercase tracking-[0.18em] text-zinc-400 font-semibold">
           Người chơi
@@ -49,7 +62,13 @@ export const PlayerPanel: React.FC<PlayerPanelProps> = ({
         </span>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
+      <div
+        className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 ${
+          isCompactMode
+            ? "gap-2 lg:max-h-[calc(100dvh-230px)] lg:overflow-y-auto lg:pr-1"
+            : "gap-2.5"
+        }`}
+      >
         {state.players.map((player) => {
           const isTurn =
             currentPlayer?.id === player.id && !player.isBankrupt;
@@ -73,6 +92,11 @@ export const PlayerPanel: React.FC<PlayerPanelProps> = ({
             localPlayerId !== null &&
             localPlayerId !== undefined &&
             player.id === localPlayerId;
+          const isExpanded = Boolean(expandedPlayerIds[player.id]);
+          const showPropertyChips =
+            ownedEntries.length > 0 &&
+            !player.isBankrupt &&
+            (!isCompactMode || isExpanded);
 
           return (
             <div
@@ -81,11 +105,13 @@ export const PlayerPanel: React.FC<PlayerPanelProps> = ({
                 isTurn
                   ? {
                       borderColor: player.color,
-                      boxShadow: `0 0 0 1px ${player.color}66, 0 12px 26px -8px rgba(0,0,0,0.6)`,
+                      boxShadow: `0 0 0 1px ${player.color}66, 0 10px 22px -8px rgba(0,0,0,0.6)`,
                     }
                   : undefined
               }
-              className={`rounded-2xl border p-3 transition-all backdrop-blur-md ${
+              className={`rounded-2xl border transition-all backdrop-blur-md ${
+                isCompactMode ? "p-2.5" : "p-3"
+              } ${
                 player.isBankrupt
                   ? "bg-[#14161d]/70 border-white/5 opacity-45"
                   : isTurn
@@ -94,11 +120,13 @@ export const PlayerPanel: React.FC<PlayerPanelProps> = ({
               }`}
             >
               {/* HUD Card Top Row */}
-              <div className="flex items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   {/* Stylized Character Portrait Badge */}
                   <div
-                    className="w-10 h-11 rounded-xl flex items-center justify-center shrink-0 border border-black/20 overflow-hidden"
+                    className={`rounded-xl flex items-center justify-center shrink-0 border border-black/20 overflow-hidden ${
+                      isCompactMode ? "w-8 h-9" : "w-10 h-11"
+                    }`}
                     style={{
                       backgroundColor: player.isBankrupt
                         ? "#27272a"
@@ -112,14 +140,16 @@ export const PlayerPanel: React.FC<PlayerPanelProps> = ({
                       avatar={player.avatar}
                       color={player.isBankrupt ? "#52525b" : player.color}
                       mode="portrait"
-                      size={28}
+                      size={isCompactMode ? 22 : 28}
                     />
                   </div>
 
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1 flex-wrap">
                       <span
-                        className={`text-sm font-bold truncate ${
+                        className={`font-bold truncate ${
+                          isCompactMode ? "text-xs" : "text-sm"
+                        } ${
                           player.isBankrupt
                             ? "text-zinc-500 line-through"
                             : "text-[#faf7ef]"
@@ -147,7 +177,7 @@ export const PlayerPanel: React.FC<PlayerPanelProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1 text-[11px] font-mono text-zinc-400 truncate mt-0.5">
+                    <div className="flex items-center gap-1 text-[10.5px] font-mono text-zinc-400 truncate mt-0.5">
                       <MapPin size={10} className="shrink-0 text-zinc-500" />
                       <span className="truncate">
                         {TILE_SHORT_NAMES[currentTile.id] ?? currentTile.name}
@@ -159,7 +189,9 @@ export const PlayerPanel: React.FC<PlayerPanelProps> = ({
                 {/* Big Tabular Cash Figure */}
                 <div className="text-right shrink-0">
                   <div
-                    className={`text-lg font-mono font-extrabold tabular-nums leading-none ${
+                    className={`font-mono font-extrabold tabular-nums leading-none ${
+                      isCompactMode ? "text-base" : "text-lg"
+                    } ${
                       player.isBankrupt
                         ? "text-zinc-600"
                         : player.money < 0
@@ -169,9 +201,28 @@ export const PlayerPanel: React.FC<PlayerPanelProps> = ({
                   >
                     ${player.money.toLocaleString()}
                   </div>
-                  <div className="text-[10px] font-mono text-zinc-500 mt-1">
-                    {ownedEntries.length} ô đất
-                  </div>
+
+                  {isCompactMode && ownedEntries.length > 0 && !player.isBankrupt ? (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => toggleExpandPlayer(player.id)}
+                      className="inline-flex items-center gap-0.5 text-[10px] font-mono text-zinc-400 hover:text-[#f4f0e6] mt-1 transition-colors"
+                    >
+                      <span>{ownedEntries.length} ô đất</span>
+                      <CaretDown
+                        size={10}
+                        weight="bold"
+                        className={`transition-transform duration-150 ${
+                          isExpanded ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+                  ) : (
+                    <div className="text-[10px] font-mono text-zinc-500 mt-1">
+                      {ownedEntries.length} ô đất
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -180,7 +231,7 @@ export const PlayerPanel: React.FC<PlayerPanelProps> = ({
                 player.getOutOfJailCards > 0 ||
                 player.isBankrupt ||
                 isDisconnected) && (
-                <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
                   {player.isBankrupt && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-950/70 border border-rose-800/70 text-[10px] font-mono font-semibold text-rose-300">
                       <Prohibit size={11} weight="bold" />
@@ -219,9 +270,9 @@ export const PlayerPanel: React.FC<PlayerPanelProps> = ({
                 </div>
               )}
 
-              {/* Compact Property Deed Swatches */}
-              {ownedEntries.length > 0 && !player.isBankrupt && (
-                <div className="flex flex-wrap gap-1 mt-2.5 pt-2 border-t border-white/10">
+              {/* Property Deed Swatches (Always shown <=4 players; expandable on click when >4 players) */}
+              {showPropertyChips && (
+                <div className="flex flex-wrap gap-1 mt-2 pt-2 border-t border-white/10">
                   {ownedEntries.map(({ tileId, tile, prop }) => {
                     const hex = tile.colorGroup
                       ? COLOR_GROUPS[tile.colorGroup].hex

@@ -187,7 +187,7 @@ export const GuideModal: React.FC<GuideModalProps> = ({
               {/* Subtle Book Colophon (Desktop) */}
               <div className="hidden md:block pt-3 border-t border-[#d5ccb6] text-[10.5px] font-mono text-[#78716c] leading-relaxed">
                 <div>40 ô địa danh Việt Nam</div>
-                <div className="text-[#968c7a]">2–4 người · Offline &amp; Bot</div>
+                <div className="text-[#968c7a]">2–8 người · Offline &amp; Online</div>
               </div>
             </aside>
 

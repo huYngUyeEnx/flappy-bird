@@ -7,7 +7,9 @@ export type CharacterId =
   | "scholar"
   | "engineer"
   | "captain"
-  | "artist";
+  | "artist"
+  | "chef"
+  | "detective";
 
 export interface CharacterOption {
   id: CharacterId;
@@ -22,6 +24,8 @@ export const CHARACTER_OPTIONS: readonly CharacterOption[] = [
   { id: "engineer", label: "Kỹ sư trẻ", role: "Mũ bảo hộ & kính" },
   { id: "captain", label: "Thuyền trưởng", role: "Mũ sĩ quan" },
   { id: "artist", label: "Nghệ sĩ", role: "Mũ nồi cổ điển" },
+  { id: "chef", label: "Đầu bếp", role: "Mũ bếp cao" },
+  { id: "detective", label: "Thám tử", role: "Áo khoác cổ điển" },
 ] as const;
 
 export const PLAYER_COLORS: readonly string[] = [
@@ -29,9 +33,13 @@ export const PLAYER_COLORS: readonly string[] = [
   "#234278", // Royal Navy
   "#2b7a4b", // Classic Forest Green
   "#d4881c", // Warm Amber Gold
+  "#7c4a9e", // Deep Plum Violet
+  "#1f8a96", // Deep Teal
+  "#c95b7a", // Coral Rose
+  "#7a5338", // Chestnut Brown
 ] as const;
 
-/** Gracefully maps legacy avatar IDs (from older saves) to one of the 6 characters */
+/** Gracefully maps legacy avatar IDs (from older saves) to one of the 8 characters */
 export function resolveCharacterId(raw: string): CharacterId {
   switch (raw) {
     case "tycoon":
@@ -54,6 +62,10 @@ export function resolveCharacterId(raw: string): CharacterId {
       return "captain";
     case "artist":
       return "artist";
+    case "chef":
+      return "chef";
+    case "detective":
+      return "detective";
     default:
       return "tycoon";
   }
@@ -211,6 +223,28 @@ const CharacterFigureSvg: React.FC<CharacterFigureSvgProps> = ({
         </>
       )}
 
+      {characterId === "chef" && (
+        <>
+          {/* White chef apron panel & double buttons */}
+          <rect x="17.5" y="34.5" width="13" height="17.5" rx="3" fill="#faf7ef" stroke="#1c1917" strokeWidth="1.1" />
+          <path d="M18.5 34.5L24 38.5L29.5 34.5H18.5Z" fill="#dc2626" stroke="#1c1917" strokeWidth="1" />
+          <circle cx="21" cy="42" r="1.2" fill="#1c1917" />
+          <circle cx="27" cy="42" r="1.2" fill="#1c1917" />
+          <circle cx="21" cy="47" r="1.2" fill="#1c1917" />
+          <circle cx="27" cy="47" r="1.2" fill="#1c1917" />
+        </>
+      )}
+
+      {characterId === "detective" && (
+        <>
+          {/* Trench coat collar lapels & buckled belt */}
+          <path d="M16.5 34L24 41.5L31.5 34H16.5Z" fill="#e7dec8" stroke="#1c1917" strokeWidth="1.1" />
+          <path d="M22.8 35.5L24 41L25.2 35.5H22.8Z" fill="#44403c" />
+          <rect x="13.5" y="45" width="21" height="3" fill="#44403c" />
+          <rect x="22" y="44.5" width="4" height="4" rx="0.8" fill="#d49e1c" stroke="#1c1917" strokeWidth="1" />
+        </>
+      )}
+
       {/* Back Hair Layer (for Scholar / Artist) */}
       {characterId === "scholar" && (
         <path
@@ -355,6 +389,42 @@ const CharacterFigureSvg: React.FC<CharacterFigureSvgProps> = ({
           <path d="M24 8.2L25.8 5.8" stroke="#1c1917" strokeWidth="1.8" strokeLinecap="round" />
         </>
       )}
+
+      {characterId === "chef" && (
+        <>
+          {/* Tall Puffy White Chef Toque Hat */}
+          <path
+            d="M13 15.8C10 12.8 11.2 7.5 15.8 7.2C17.4 4.2 22 3.2 24 4.4C26 3.2 30.6 4.2 32.2 7.2C36.8 7.5 38 12.8 35 15.8H13Z"
+            fill="#faf7ef"
+            stroke="#1c1917"
+            strokeWidth="1.4"
+          />
+          <rect x="13.5" y="13.8" width="21" height="3.2" rx="1.2" fill="#e7e0d0" stroke="#1c1917" strokeWidth="1.2" />
+          <line x1="20" y1="7.5" x2="20" y2="12.5" stroke="#c8bfab" strokeWidth="1.1" strokeLinecap="round" />
+          <line x1="24" y1="6.8" x2="24" y2="12.5" stroke="#c8bfab" strokeWidth="1.1" strokeLinecap="round" />
+          <line x1="28" y1="7.5" x2="28" y2="12.5" stroke="#c8bfab" strokeWidth="1.1" strokeLinecap="round" />
+        </>
+      )}
+
+      {characterId === "detective" && (
+        <>
+          {/* Classic Deerstalker Detective Cap */}
+          <path
+            d="M12.5 16.5C12.8 9.8 17.8 6.8 24 6.8C30.2 6.8 35.2 9.8 35.5 16.5H12.5Z"
+            fill="#6b5c49"
+            stroke="#1c1917"
+            strokeWidth="1.4"
+          />
+          <path
+            d="M8.5 16.8C13.5 14.8 34.5 14.8 39.5 16.8C37.5 18.8 32 19 24 19C16 19 10.5 18.8 8.5 16.8Z"
+            fill="#4d4134"
+            stroke="#1c1917"
+            strokeWidth="1.3"
+          />
+          <path d="M24 6.8V15.5" stroke="#1c1917" strokeWidth="1.1" />
+          <circle cx="24" cy="6.8" r="1.6" fill="#4d4134" stroke="#1c1917" strokeWidth="1" />
+        </>
+      )}
     </svg>
   );
 };
@@ -400,6 +470,10 @@ export const CharacterSprite: React.FC<CharacterSpriteProps> = ({
 
   const facing = getFacingDirection(position);
   const figureSize = size ?? 30;
+  const shadowWidth = Math.max(12, Math.round(figureSize * 0.78));
+  const shadowHeight = Math.max(4, Math.round(figureSize * 0.25));
+  const ringWidth = Math.max(16, Math.round(figureSize * 1.0));
+  const ringHeight = Math.max(6, Math.round(figureSize * 0.36));
 
   return (
     <div
@@ -415,8 +489,10 @@ export const CharacterSprite: React.FC<CharacterSpriteProps> = ({
         <motion.div
           animate={{ scale: [0.95, 1.18, 0.95], opacity: [0.45, 0.9, 0.45] }}
           transition={{ duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
-          className="absolute bottom-[-3px] w-7 h-3 sm:w-8 sm:h-3.5 rounded-full"
+          className="absolute bottom-[-2px] rounded-full"
           style={{
+            width: ringWidth,
+            height: ringHeight,
             border: `2px solid ${color}`,
             boxShadow: `0 0 8px ${color}88`,
           }}
@@ -440,7 +516,8 @@ export const CharacterSprite: React.FC<CharacterSpriteProps> = ({
               ? { duration: 1.8, repeat: Infinity, ease: "easeInOut" }
               : { duration: 0.2 }
         }
-        className="w-6 h-2 sm:w-7 sm:h-2.5 rounded-full bg-stone-950/60 blur-[1.5px] translate-y-1"
+        style={{ width: shadowWidth, height: shadowHeight }}
+        className="rounded-full bg-stone-950/60 blur-[1px] translate-y-0.5"
       />
 
       {/* Upright Standing 2.5D Wrapper (counter-rotates board tilt) */}
