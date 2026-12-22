@@ -17,6 +17,7 @@
     "@types/node": "^25.9.1",
     "@types/react-router-dom": "^5.3.3",
     "@types/three": "^0.188.0",
+    "chess.js": "^1.4.0",
     "motion": "^12.40.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
