@@ -35,6 +35,22 @@ export const games: Game[] = [
     colSpan: "col-span-1 md:col-span-2",
   },
   {
+    id: "street-duel",
+    name: "Street Duel 3D",
+    path: "/street-duel",
+    description: "Đối kháng 3D góc phố khóa mục tiêu xoay vòng 360°. Đấu Bot AI hoặc 2 người chung bàn phím.",
+    category: "3D FIGHTER",
+    colSpan: "col-span-1",
+  },
+  {
+    id: "chess",
+    name: "Cờ Vua (Chess)",
+    path: "/chess",
+    description: "Cờ Vua chuẩn luật FIDE với Bot AI 4 cấp độ chạy Web Worker, đồng hồ thi đấu và chơi 2 người.",
+    category: "STRATEGY",
+    colSpan: "col-span-1 md:col-span-2",
+  },
+  {
     id: "snake",
     name: "Snake",
     path: "#",

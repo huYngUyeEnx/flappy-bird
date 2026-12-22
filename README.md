@@ -194,3 +194,16 @@ Thư mục `.agents/skills/` chứa các skill hỗ trợ thiết kế và sinh 
 - **Kiểm tra Build vs TypeScript:**
   - `npm run build` chạy `vite build` (không chạy `tsc`).
   - Khi chạy `npx tsc --noEmit`, hiện còn một số cảnh báo/lỗi TypeScript cũ (unused imports và implicit `any`) trong `src/games/FlappyBird/`, `src/pages/Home.tsx` và `src/main.tsx`. Khi chỉnh sửa các file mới hoặc thư mục `BlockBlast`, cần đảm bảo không phát sinh thêm lỗi TypeScript.
+
+---
+
+## AI Skills nội bộ
+
+Thư mục `docs/ai-skills/` chứa 4 hướng dẫn ngắn gọn chuẩn hóa quy trình làm game cho dự án này. **AI Agent chỉ đọc đúng file tương ứng với loại công việc đang làm (không load cả 4 file cùng lúc):**
+
+| Loại công việc | File cần đọc |
+| :--- | :--- |
+| Lên ý tưởng, chốt brief, dựng khung game mới chuẩn Portal | `docs/ai-skills/01-new-game-brief.md` |
+| Code logic engine, cân bằng thông số, VFX/Audio/Game Feel, sửa lỗi `motion`/phím | `docs/ai-skills/02-gameplay-and-feel.md` |
+| Xây hoặc sửa chế độ Online Multiplayer với Supabase Realtime | `docs/ai-skills/03-multiplayer-supabase.md` |
+| Kiểm tra trực quan (Visual QA), kiểm lỗi build/console và viết thẻ bàn giao | `docs/ai-skills/04-visual-qa-handover.md` |

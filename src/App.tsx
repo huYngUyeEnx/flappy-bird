@@ -3,6 +3,8 @@ import Home from "./pages/Home";
 import FlappyBird from "./games/FlappyBird/FlappyBird";
 import BlockBlast from "./games/BlockBlast/BlockBlast";
 import Monopoly from "./games/Monopoly/Monopoly";
+import StreetDuel3D from "./games/StreetDuel3D/StreetDuel3D";
+import Chess from "./games/Chess/Chess";
 
 function App() {
   return (
@@ -12,6 +14,8 @@ function App() {
         <Route path="/flappy-bird" element={<FlappyBird />} />
         <Route path="/block-blast" element={<BlockBlast />} />
         <Route path="/monopoly" element={<Monopoly />} />
+        <Route path="/street-duel" element={<StreetDuel3D />} />
+        <Route path="/chess" element={<Chess />} />
       </Routes>
     </Router>
   );
