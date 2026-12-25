@@ -1,5 +1,15 @@
 export type CameraMode = "FPS" | "TPS";
 
+export type GraphicsQuality = "low" | "medium" | "high";
+
+export interface AssetLoadStatus {
+  loaded: number;
+  total: number;
+  ready: boolean;
+  usedExternalCount: number;
+  hasHdri: boolean;
+}
+
 export type GamePhase = "TITLE" | "PLAYING" | "GAME_OVER";
 
 export type CraftRecipeId = "CAMPFIRE" | "TORCH" | "FENCE";
@@ -245,6 +255,8 @@ export interface SurvivalSettings {
   mouseSensitivity: number;
   muted: boolean;
   volume: number;
+  graphicsQuality: GraphicsQuality;
+  cameraShake: boolean;
 }
 
 export interface CraftRecipeSpec {

@@ -3,6 +3,7 @@ import { MistySoundEngine } from "../audio/soundEngine";
 import {
   BEST_NIGHTS_STORAGE_KEY,
   DEFAULT_SETTINGS,
+  ENABLE_EXTERNAL_ASSETS,
   NEUTRAL_INPUT,
   PLACEMENT_ROTATE_STEP_RAD,
   SETTINGS_STORAGE_KEY,
@@ -21,9 +22,15 @@ import {
   stepSurvival,
   triggerCraftOrBlueprint,
 } from "../engine/survivalEngine";
+import {
+  EXTERNAL_ASSET_SPECS,
+  loadMistyRidgeAssets,
+} from "../scene/assetLoader";
 import { MistyRidgeScene } from "../scene/MistyRidgeScene";
 import type {
+  AssetLoadStatus,
   CraftRecipeId,
+  GraphicsQuality,
   HudSnapshot,
   SurvivalInput,
   SurvivalSettings,
@@ -74,6 +81,12 @@ function readSettings(): SurvivalSettings {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return DEFAULT_SETTINGS;
     const obj = parsed as Partial<SurvivalSettings>;
+    const quality: GraphicsQuality =
+      obj.graphicsQuality === "low" ||
+      obj.graphicsQuality === "medium" ||
+      obj.graphicsQuality === "high"
+        ? obj.graphicsQuality
+        : DEFAULT_SETTINGS.graphicsQuality;
     return {
       cameraMode: obj.cameraMode === "TPS" ? "TPS" : "FPS",
       mouseSensitivity:
@@ -87,6 +100,11 @@ function readSettings(): SurvivalSettings {
         typeof obj.volume === "number" && obj.volume >= 0 && obj.volume <= 1
           ? obj.volume
           : DEFAULT_SETTINGS.volume,
+      graphicsQuality: quality,
+      cameraShake:
+        typeof obj.cameraShake === "boolean"
+          ? obj.cameraShake
+          : DEFAULT_SETTINGS.cameraShake,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -104,6 +122,7 @@ function saveSettings(settings: SurvivalSettings): void {
 
 export interface UseMistyRidgeReturn {
   webglSupported: boolean;
+  assetStatus: AssetLoadStatus;
   snapshot: HudSnapshot;
   settings: SurvivalSettings;
   isPointerLocked: boolean;
@@ -136,6 +155,13 @@ export function useMistyRidge(
   const [craftMenuOpen, setCraftMenuOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [toastBanner, setToastBanner] = useState<string | null>(null);
+  const [assetStatus, setAssetStatus] = useState<AssetLoadStatus>({
+    loaded: ENABLE_EXTERNAL_ASSETS ? 0 : EXTERNAL_ASSET_SPECS.length,
+    total: EXTERNAL_ASSET_SPECS.length,
+    ready: !ENABLE_EXTERNAL_ASSETS,
+    usedExternalCount: 0,
+    hasHdri: false,
+  });
 
   const worldRef = useRef<WorldState>(
     createInitialWorldState(readBestNights(), WORLD_SEED, false)
@@ -217,6 +243,12 @@ export function useMistyRidge(
     settingsRef.current = next;
     saveSettings(next);
     soundRef.current?.configure(next.muted, next.volume);
+    if (patch.graphicsQuality && patch.graphicsQuality !== prev.graphicsQuality) {
+      sceneRef.current?.applyGraphicsQuality(next.graphicsQuality);
+    }
+    if (typeof patch.cameraShake === "boolean" && patch.cameraShake !== prev.cameraShake) {
+      sceneRef.current?.setCameraShakeEnabled(next.cameraShake);
+    }
     setSettings(next);
 
     if (
@@ -337,12 +369,35 @@ export function useMistyRidge(
 
     let scene: MistyRidgeScene;
     try {
-      scene = new MistyRidgeScene(container, worldRef.current);
+      scene = new MistyRidgeScene(
+        container,
+        worldRef.current,
+        settingsRef.current.graphicsQuality,
+        settingsRef.current.cameraShake
+      );
     } catch {
       setWebglSupported(false);
       return;
     }
     sceneRef.current = scene;
+
+    // Non-blocking Stage 2 `.glb` / `.hdr` discovery with instant procedural fallback
+    const assetAbort = new AbortController();
+    void loadMistyRidgeAssets(
+      scene.getRenderer(),
+      (status) => {
+        if (!assetAbort.signal.aborted) {
+          setAssetStatus(status);
+        }
+      },
+      assetAbort.signal
+    ).then((pack) => {
+      if (assetAbort.signal.aborted) {
+        pack.dispose();
+        return;
+      }
+      scene.applyLoadedAssets(pack, worldRef.current);
+    });
 
     if (!soundRef.current) {
       soundRef.current = new MistySoundEngine(
@@ -614,6 +669,7 @@ export function useMistyRidge(
     rafId = window.requestAnimationFrame(tick);
 
     return () => {
+      assetAbort.abort();
       window.cancelAnimationFrame(rafId);
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
@@ -647,6 +703,7 @@ export function useMistyRidge(
 
   return {
     webglSupported,
+    assetStatus,
     snapshot,
     settings,
     isPointerLocked,

@@ -1,12 +1,15 @@
 import {
   Camera,
+  Monitor,
   SlidersHorizontal,
   SpeakerHigh,
   SpeakerSlash,
+  Waves,
   X,
 } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
-import type { SurvivalSettings } from "../types";
+import { GRAPHICS_PRESETS } from "../constants";
+import type { GraphicsQuality, SurvivalSettings } from "../types";
 
 interface SettingsModalProps {
   open: boolean;
@@ -63,7 +66,7 @@ export default function SettingsModal({
               </button>
             </div>
 
-            <div className="mt-4 space-y-5">
+            <div className="mt-4 max-h-[70dvh] space-y-4 overflow-y-auto pr-0.5">
               {/* Camera Mode Switch */}
               <div>
                 <div className="flex items-center justify-between text-xs">
@@ -78,8 +81,8 @@ export default function SettingsModal({
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   {(
                     [
-                      { id: "FPS", label: "Góc nhìn thứ nhất (FPS)" },
-                      { id: "TPS", label: "Góc nhìn thứ ba (TPS)" },
+                      { id: "FPS", label: "Thứ nhất (FPS)" },
+                      { id: "TPS", label: "Thứ ba (TPS)" },
                     ] as const
                   ).map((opt) => {
                     const active = settings.cameraMode === opt.id;
@@ -89,7 +92,7 @@ export default function SettingsModal({
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => onUpdate({ cameraMode: opt.id })}
-                        className={`rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
+                        className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
                           active
                             ? "border-amber-400/75 bg-amber-400/15 text-amber-200"
                             : "border-zinc-800 bg-[#0d0e11] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
@@ -100,6 +103,71 @@ export default function SettingsModal({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Graphics Quality Preset (Low / Medium / High) */}
+              <div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-200">
+                    <Monitor className="h-4 w-4 text-zinc-400" />
+                    Chất lượng đồ họa
+                  </span>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-amber-300/90">
+                    {GRAPHICS_PRESETS[settings.graphicsQuality].label}
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  {(["low", "medium", "high"] as readonly GraphicsQuality[]).map(
+                    (tier) => {
+                      const active = settings.graphicsQuality === tier;
+                      return (
+                        <button
+                          key={tier}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => onUpdate({ graphicsQuality: tier })}
+                          className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                            active
+                              ? "border-amber-400/75 bg-amber-400/15 text-amber-200"
+                              : "border-zinc-800 bg-[#0d0e11] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                          }`}
+                        >
+                          {GRAPHICS_PRESETS[tier].label}
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+                <p className="mt-1.5 text-[11px] text-zinc-400">
+                  {GRAPHICS_PRESETS[settings.graphicsQuality].summary}
+                </p>
+              </div>
+
+              {/* Camera Shake Toggle */}
+              <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-[#0d0e11] px-3.5 py-2.5">
+                <div className="flex items-center gap-2">
+                  <Waves className="h-4 w-4 text-zinc-400" />
+                  <div>
+                    <div className="text-xs font-semibold text-zinc-200">
+                      Rung camera nhẹ
+                    </div>
+                    <div className="text-[10px] text-zinc-500">
+                      Phản hồi khi chặt cây &amp; giao chiến
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onUpdate({ cameraShake: !settings.cameraShake })}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                    settings.cameraShake
+                      ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
+                      : "border-zinc-700 bg-zinc-900 text-zinc-400"
+                  }`}
+                >
+                  {settings.cameraShake ? "Đang bật" : "Đang tắt"}
+                </button>
               </div>
 
               {/* Mouse Sensitivity */}

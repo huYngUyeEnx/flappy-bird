@@ -23,6 +23,7 @@ export default function MistyRidge() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const {
     webglSupported,
+    assetStatus,
     snapshot,
     settings,
     isPointerLocked,
@@ -85,6 +86,7 @@ export default function MistyRidge() {
             <TitleOverlay
               bestNights={snapshot.bestNights}
               cameraMode={settings.cameraMode}
+              assetStatus={assetStatus}
               onStart={startGame}
               onOpenSettings={openSettings}
             />

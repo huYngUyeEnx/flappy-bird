@@ -1,4 +1,10 @@
-import type { CraftRecipeId, CraftRecipeSpec, SurvivalInput, SurvivalSettings } from "./types";
+import type {
+  CraftRecipeId,
+  CraftRecipeSpec,
+  GraphicsQuality,
+  SurvivalInput,
+  SurvivalSettings,
+} from "./types";
 
 // ============================================================================
 // World & Deterministic Generation Constants (Ready for Online Delta-Sync)
@@ -151,7 +157,92 @@ export const DEFAULT_SETTINGS: SurvivalSettings = {
   mouseSensitivity: 0.0022,
   muted: false,
   volume: 0.75,
+  graphicsQuality: "medium",
+  cameraShake: true,
 };
+
+// ============================================================================
+// Graphics Quality Presets & External `.glb` / `.hdr` Normalization Targets
+// ============================================================================
+
+export interface GraphicsPresetConfig {
+  label: string;
+  summary: string;
+  maxPixelRatio: number;
+  shadowsEnabled: boolean;
+  shadowMapSize: number;
+  bloomEnabled: boolean;
+  bloomStrength: number;
+  bloomRadius: number;
+  bloomThreshold: number;
+  particleScale: number;
+  dustCount: number;
+}
+
+export const GRAPHICS_PRESETS: Readonly<
+  Record<GraphicsQuality, GraphicsPresetConfig>
+> = {
+  low: {
+    label: "Thấp",
+    summary: "Tắt bóng & Bloom · Mượt nhất trên máy yếu",
+    maxPixelRatio: 1.0,
+    shadowsEnabled: false,
+    shadowMapSize: 512,
+    bloomEnabled: false,
+    bloomStrength: 0,
+    bloomRadius: 0,
+    bloomThreshold: 1.5,
+    particleScale: 0.35,
+    dustCount: 0,
+  },
+  medium: {
+    label: "Vừa",
+    summary: "Bóng 1024 · Bloom dịu · Cân bằng cho laptop",
+    maxPixelRatio: 1.5,
+    shadowsEnabled: true,
+    shadowMapSize: 1024,
+    bloomEnabled: true,
+    bloomStrength: 0.28,
+    bloomRadius: 0.4,
+    bloomThreshold: 1.12,
+    particleScale: 0.7,
+    dustCount: 72,
+  },
+  high: {
+    label: "Cao",
+    summary: "Bóng 2048 · Bloom đầy đủ · Hạt sương & tàn lửa",
+    maxPixelRatio: 2.0,
+    shadowsEnabled: true,
+    shadowMapSize: 2048,
+    bloomEnabled: true,
+    bloomStrength: 0.46,
+    bloomRadius: 0.52,
+    bloomThreshold: 1.05,
+    particleScale: 1.0,
+    dustCount: 136,
+  },
+};
+
+/**
+ * Toggle to `true` in Stage 2B once `.glb` / `.hdr` assets are placed under
+ * `public/assets/misty-ridge/`. Keeping `false` by default avoids unnecessary
+ * 404/HTML network probes and starts immediately on procedural visuals.
+ */
+export const ENABLE_EXTERNAL_ASSETS = false;
+
+/** Target normalized dimensions (in meters, grounded at y = 0, facing +Z) for Stage 2B `.glb` models */
+export const ASSET_TARGET_HEIGHTS = {
+  pineTree: 8.8,
+  rock: 0.72,
+  berryBush: 1.02,
+  campfire: 0.85,
+  fence: 2.25,
+  survivor: 1.76,
+  stalker: 2.08,
+} as const;
+
+/** Target horizontal width along local X (~3.1m) for `wood_fence.glb` to match palisade collision */
+export const FENCE_TARGET_WIDTH = FENCE_HALF_WIDTH * 2;
 
 export const NEUTRAL_INPUT: SurvivalInput = {
   moveForward: 0,
