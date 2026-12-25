@@ -5,6 +5,7 @@ import BlockBlast from "./games/BlockBlast/BlockBlast";
 import Monopoly from "./games/Monopoly/Monopoly";
 import StreetDuel3D from "./games/StreetDuel3D/StreetDuel3D";
 import Chess from "./games/Chess/Chess";
+import MistyRidge from "./games/MistyRidge/MistyRidge";
 
 function App() {
   return (
@@ -16,6 +17,7 @@ function App() {
         <Route path="/monopoly" element={<Monopoly />} />
         <Route path="/street-duel" element={<StreetDuel3D />} />
         <Route path="/chess" element={<Chess />} />
+        <Route path="/misty-ridge" element={<MistyRidge />} />
       </Routes>
     </Router>
   );

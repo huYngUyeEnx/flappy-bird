@@ -48,7 +48,15 @@ export const games: Game[] = [
     path: "/chess",
     description: "Cờ Vua chuẩn luật FIDE với Bot AI 4 cấp độ chạy Web Worker, đồng hồ thi đấu và chơi 2 người.",
     category: "STRATEGY",
-    colSpan: "col-span-1 md:col-span-2",
+    colSpan: "col-span-1",
+  },
+  {
+    id: "misty-ridge",
+    name: "Sương Rừng (Misty Ridge)",
+    path: "/misty-ridge",
+    description: "Sinh tồn 3D rừng thông sương mù nhìn xuống chân trời đô thị. Chặt gỗ dựng Lửa trại, hỗ trợ FPS/TPS.",
+    category: "3D SURVIVAL",
+    colSpan: "col-span-1",
   },
   {
     id: "snake",

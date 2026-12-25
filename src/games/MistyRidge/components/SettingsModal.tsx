@@ -1,0 +1,195 @@
+import {
+  Camera,
+  SlidersHorizontal,
+  SpeakerHigh,
+  SpeakerSlash,
+  X,
+} from "@phosphor-icons/react";
+import { AnimatePresence, motion } from "motion/react";
+import type { SurvivalSettings } from "../types";
+
+interface SettingsModalProps {
+  open: boolean;
+  settings: SurvivalSettings;
+  onUpdate: (patch: Partial<SurvivalSettings>) => void;
+  onClose: () => void;
+}
+
+export default function SettingsModal({
+  open,
+  settings,
+  onUpdate,
+  onClose,
+}: SettingsModalProps) {
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="settings-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/72 px-4 backdrop-blur-sm"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 10 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96 }}
+            transition={{ duration: 0.18 }}
+            className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-5 shadow-2xl sm:p-6"
+          >
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-3.5">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal
+                  weight="duotone"
+                  className="h-5 w-5 text-amber-300"
+                />
+                <h2 className="text-lg font-bold text-zinc-50">
+                  Cài đặt Sương Rừng
+                </h2>
+              </div>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onClose}
+                aria-label="Đóng cài đặt"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-400 transition hover:border-zinc-600 hover:text-zinc-100"
+              >
+                <X weight="bold" className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-5">
+              {/* Camera Mode Switch */}
+              <div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-200">
+                    <Camera className="h-4 w-4 text-zinc-400" />
+                    Góc nhìn Camera
+                  </span>
+                  <span className="font-mono text-[10px] text-zinc-500">
+                    Phím nhanh: V
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: "FPS", label: "Góc nhìn thứ nhất (FPS)" },
+                      { id: "TPS", label: "Góc nhìn thứ ba (TPS)" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = settings.cameraMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => onUpdate({ cameraMode: opt.id })}
+                        className={`rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
+                          active
+                            ? "border-amber-400/75 bg-amber-400/15 text-amber-200"
+                            : "border-zinc-800 bg-[#0d0e11] text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Mouse Sensitivity */}
+              <div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-zinc-200">
+                    Độ nhạy chuột
+                  </span>
+                  <span className="font-mono tabular-nums text-zinc-400">
+                    {(settings.mouseSensitivity * 1000).toFixed(1)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.0008}
+                  max={0.005}
+                  step={0.0002}
+                  value={settings.mouseSensitivity}
+                  onChange={(e) =>
+                    onUpdate({
+                      mouseSensitivity: Number.parseFloat(e.target.value),
+                    })
+                  }
+                  className="mt-2 w-full accent-amber-400"
+                />
+              </div>
+
+              {/* Audio Mute & Volume */}
+              <div className="space-y-2.5 rounded-xl border border-zinc-800 bg-[#0d0e11] p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-200">
+                    Âm thanh Web Audio
+                  </span>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => onUpdate({ muted: !settings.muted })}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                      settings.muted
+                        ? "border-zinc-700 bg-zinc-900 text-zinc-400"
+                        : "border-amber-400/50 bg-amber-400/15 text-amber-200"
+                    }`}
+                  >
+                    {settings.muted ? (
+                      <>
+                        <SpeakerSlash className="h-3.5 w-3.5" />
+                        Đang tắt
+                      </>
+                    ) : (
+                      <>
+                        <SpeakerHigh className="h-3.5 w-3.5" />
+                        Đang bật
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    disabled={settings.muted}
+                    value={settings.volume}
+                    onChange={(e) =>
+                      onUpdate({
+                        volume: Number.parseFloat(e.target.value),
+                      })
+                    }
+                    className="w-full accent-amber-400 disabled:opacity-40"
+                  />
+                  <span className="w-9 text-right font-mono text-xs tabular-nums text-zinc-400">
+                    {Math.round(settings.volume * 100)}%
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onClose}
+              className="mt-5 w-full rounded-xl bg-zinc-100 py-2.5 text-sm font-bold text-zinc-950 transition hover:bg-white"
+            >
+              Áp dụng &amp; Tiếp tục
+            </button>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
