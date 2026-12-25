@@ -165,4 +165,5 @@ export const NEUTRAL_INPUT: SurvivalInput = {
   toggleTorch: false,
   rotateBlueprintRad: 0,
   cameraMode: "FPS",
+  tpsCamDist: TPS_DESIRED_DIST,
 };

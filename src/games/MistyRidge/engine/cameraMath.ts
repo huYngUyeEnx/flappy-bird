@@ -158,6 +158,18 @@ export function computeTpsSafeDistance(state: WorldState): number {
 }
 
 /**
+ * Exponential smoothing for local client TPS camera distance (keeps view state out of WorldState).
+ */
+export function smoothTpsCameraDistance(
+  currentDist: number,
+  targetDist: number,
+  dt: number
+): number {
+  const alpha = 1 - Math.exp(-12 * dt);
+  return currentDist + (targetDist - currentDist) * alpha;
+}
+
+/**
  * Single source of truth for camera origin, look-at target, and screen-center crosshair ray
  * in both FPS and TPS modes. Keeps Three.js camera and engine raycast 100% aligned when toggling V.
  */

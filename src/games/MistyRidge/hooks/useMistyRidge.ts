@@ -6,8 +6,13 @@ import {
   NEUTRAL_INPUT,
   PLACEMENT_ROTATE_STEP_RAD,
   SETTINGS_STORAGE_KEY,
+  TPS_DESIRED_DIST,
   WORLD_SEED,
 } from "../constants";
+import {
+  computeTpsSafeDistance,
+  smoothTpsCameraDistance,
+} from "../engine/cameraMath";
 import {
   cancelPlacementMode,
   createHudSnapshot,
@@ -146,6 +151,7 @@ export function useMistyRidge(
   }
 
   const settingsRef = useRef<SurvivalSettings>(settings);
+  const tpsCamDistRef = useRef<number>(TPS_DESIRED_DIST);
   const pointerLockedRef = useRef<boolean>(false);
   const craftOpenRef = useRef<boolean>(false);
   const settingsOpenRef = useRef<boolean>(false);
@@ -218,7 +224,14 @@ export function useMistyRidge(
       patch.cameraMode !== prev.cameraMode &&
       worldRef.current.phase === "PLAYING"
     ) {
-      refreshAimingState(worldRef.current, next.cameraMode);
+      if (next.cameraMode === "TPS") {
+        tpsCamDistRef.current = computeTpsSafeDistance(worldRef.current);
+      }
+      refreshAimingState(
+        worldRef.current,
+        next.cameraMode,
+        tpsCamDistRef.current
+      );
       setSnapshot(createHudSnapshot(worldRef.current));
     }
   }, []);
@@ -268,6 +281,7 @@ export function useMistyRidge(
     clearInputs();
     const fresh = createInitialWorldState(readBestNights(), WORLD_SEED, true);
     worldRef.current = fresh;
+    tpsCamDistRef.current = TPS_DESIRED_DIST;
     sceneRef.current?.rebuildWorldNodes(fresh);
     setCraftMenuOpen(false);
     setSettingsOpen(false);
@@ -293,7 +307,8 @@ export function useMistyRidge(
       const res = triggerCraftOrBlueprint(
         worldRef.current,
         recipeId,
-        settingsRef.current.cameraMode
+        settingsRef.current.cameraMode,
+        tpsCamDistRef.current
       );
       if (res.events.length > 0) {
         soundRef.current?.playEvents(res.events);
@@ -478,6 +493,13 @@ export function useMistyRidge(
         !settingsOpenRef.current;
 
       if (simulationActive) {
+        const targetTpsDist = computeTpsSafeDistance(world);
+        tpsCamDistRef.current = smoothTpsCameraDistance(
+          tpsCamDistRef.current,
+          targetTpsDist,
+          dt
+        );
+
         const held = heldKeysRef.current;
         const trig = pendingTriggersRef.current;
 
@@ -507,6 +529,7 @@ export function useMistyRidge(
           toggleTorch: trig.has("KeyF"),
           rotateBlueprintRad: pendingRotateRadRef.current,
           cameraMode: settingsRef.current.cameraMode,
+          tpsCamDist: tpsCamDistRef.current,
         };
 
         trig.clear();
@@ -554,7 +577,12 @@ export function useMistyRidge(
         soundRef.current?.tickFireCrackle(dt, nearestFireDist);
       }
 
-      scene.renderFrame(world, settingsRef.current.cameraMode, dt);
+      scene.renderFrame(
+        world,
+        settingsRef.current.cameraMode,
+        tpsCamDistRef.current,
+        dt
+      );
 
       hudSyncAccum += dt;
       const curHp = Math.ceil(world.player.hp);

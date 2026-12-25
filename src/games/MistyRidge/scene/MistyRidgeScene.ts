@@ -818,7 +818,8 @@ export class MistyRidgeScene {
    */
   private updatePlayerAndCamera(
     state: WorldState,
-    cameraMode: CameraMode
+    cameraMode: CameraMode,
+    tpsCamDist: number
   ): void {
     const p = state.player;
     const isTitle = state.phase === "TITLE";
@@ -871,7 +872,7 @@ export class MistyRidgeScene {
     );
 
     // Exact shared camera pose from pure engine/cameraMath.ts
-    const pose = computeCameraPose(state, cameraMode, state.tpsCamDist);
+    const pose = computeCameraPose(state, cameraMode, tpsCamDist);
     this.camera.position.set(pose.camX, pose.camY, pose.camZ);
     this.camera.lookAt(pose.lookAtX, pose.lookAtY, pose.lookAtZ);
 
@@ -921,12 +922,13 @@ export class MistyRidgeScene {
   public renderFrame(
     state: WorldState,
     cameraMode: CameraMode,
+    tpsCamDist: number,
     dt: number
   ): void {
     this.elapsed += dt;
     this.updateAtmosphere(state);
     this.syncDynamicEntities(state, dt);
-    this.updatePlayerAndCamera(state, cameraMode);
+    this.updatePlayerAndCamera(state, cameraMode, tpsCamDist);
     this.renderer.render(this.scene, this.camera);
   }
 

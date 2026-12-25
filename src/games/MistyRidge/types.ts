@@ -184,6 +184,7 @@ export interface SurvivalInput {
   toggleTorch: boolean;
   rotateBlueprintRad: number;
   cameraMode: CameraMode;
+  tpsCamDist: number;
 }
 
 export type SurvivalEvent =
@@ -229,7 +230,6 @@ export interface WorldState {
   blueprintYaw: number;
   blueprintPreview: BlueprintPreview | null;
   crosshairPrompt: CrosshairPrompt | null;
-  tpsCamDist: number;
   monsterSpawnTimer: number;
   rngState: number;
   nextEntitySeq: number;
