@@ -18,9 +18,9 @@ export default function Home() {
               transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
               className="text-5xl md:text-7xl lg:text-[6rem] tracking-tighter leading-[1.05] font-medium"
             >
-              Selected
+              Games of
               <br />
-              <span className="text-zinc-600">Experiences</span>
+              <span className="text-zinc-600">the Life</span>
             </motion.h1>
           </div>
           <div className="md:col-span-4 pb-3">
@@ -30,7 +30,7 @@ export default function Home() {
               transition={{ delay: 0.2, duration: 0.8 }}
               className="text-zinc-500 text-lg max-w-[28ch] leading-relaxed"
             >
-              A curated collection of micro-games designed for focus and flow.
+              Tuyển tập game web chọn lọc — từ cổ điển, board game đến 3D và đấu Online.
             </motion.p>
           </div>
         </header>
@@ -127,7 +127,7 @@ export default function Home() {
           transition={{ delay: 0.5, duration: 1 }}
           className="mt-24 pt-8 border-t border-zinc-900 flex justify-between items-center text-zinc-600 text-sm"
         >
-          <p>© {new Date().getFullYear()} Game Portal</p>
+          <p>© {new Date().getFullYear()} Games of the Life</p>
           <p className="font-mono text-xs uppercase tracking-widest">
             System v1.0
           </p>
