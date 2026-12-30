@@ -218,11 +218,16 @@ export function createPainterlyEntityMaterial(
       varying vec3 vWorldNormal;
 
       void main() {
-        vec3 transformedNormal = normalize(normalMatrix * normal);
-        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        mat4 worldMat = modelMatrix;
+        #ifdef USE_INSTANCING
+          worldMat = modelMatrix * instanceMatrix;
+        #endif
+        vec4 worldPosition = worldMat * vec4(position, 1.0);
+        vec3 worldN = normalize(mat3(worldMat) * normal);
+        vec3 transformedNormal = normalize(mat3(viewMatrix) * worldN);
         vec4 mvPosition = viewMatrix * worldPosition;
         vWorldPos = worldPosition.xyz;
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vWorldNormal = worldN;
         gl_Position = projectionMatrix * mvPosition;
         #include <shadowmap_vertex>
       }

@@ -1,7 +1,9 @@
 import {
   Camera,
+  Gauge,
   Monitor,
   SlidersHorizontal,
+  Sparkle,
   SpeakerHigh,
   SpeakerSlash,
   Waves,
@@ -141,6 +143,66 @@ export default function SettingsModal({
                 <p className="mt-1.5 text-[11px] text-zinc-400">
                   {GRAPHICS_PRESETS[settings.graphicsQuality].summary}
                 </p>
+              </div>
+
+              {/* Auto-Quality Fallback Toggle */}
+              <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-[#0d0e11] px-3.5 py-2.5">
+                <div className="flex items-center gap-2">
+                  <Sparkle className="h-4 w-4 text-zinc-400" />
+                  <div>
+                    <div className="text-xs font-semibold text-zinc-200">
+                      Tự hạ đồ họa khi tụt FPS
+                    </div>
+                    <div className="text-[10px] text-zinc-500">
+                      Hạ 1 bậc nếu FPS &lt; 38 liên tục 4 giây
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() =>
+                    onUpdate({
+                      autoQualityFallback: !settings.autoQualityFallback,
+                    })
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                    settings.autoQualityFallback
+                      ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
+                      : "border-zinc-700 bg-zinc-900 text-zinc-400"
+                  }`}
+                >
+                  {settings.autoQualityFallback ? "Đang bật" : "Đang tắt"}
+                </button>
+              </div>
+
+              {/* Perf Telemetry Overlay Toggle */}
+              <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-[#0d0e11] px-3.5 py-2.5">
+                <div className="flex items-center gap-2">
+                  <Gauge className="h-4 w-4 text-zinc-400" />
+                  <div>
+                    <div className="text-xs font-semibold text-zinc-200">
+                      Bộ đếm FPS · Draw Calls · Triangles
+                    </div>
+                    <div className="text-[10px] text-zinc-500">
+                      Hiển thị thông số hiệu năng WebGL góc trái trên
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() =>
+                    onUpdate({ showPerfOverlay: !settings.showPerfOverlay })
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                    settings.showPerfOverlay
+                      ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-200"
+                      : "border-zinc-700 bg-zinc-900 text-zinc-400"
+                  }`}
+                >
+                  {settings.showPerfOverlay ? "Đang bật" : "Đang tắt"}
+                </button>
               </div>
 
               {/* Camera Shake Toggle */}

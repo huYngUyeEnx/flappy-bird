@@ -1,19 +1,27 @@
 import {
-  AXE_MONSTER_DAMAGE,
   AXE_RANGE,
+  BEACON_DEFENSE_DURATION,
+  BEACON_INTERACT_RADIUS,
+  BEACON_REQUIRED_CRYSTALS,
+  BEACON_REQUIRED_INGOTS,
   BERRIES_PER_BUSH,
   BERRY_REGROW_SECONDS,
   CAMPFIRE_REFUEL_SECONDS,
+  FIBER_PER_NODE,
+  FIBER_REGROW_SECONDS,
+  FROST_CRYSTAL_REGROW_SECONDS,
   INTERACT_COOLDOWN,
   INTERACT_RANGE,
   PLAYER_EYE_HEIGHT,
   RECIPES,
+  SPEAR_RANGE,
   STONE_PER_ROCK,
   TREE_ARCHETYPES,
-  TREE_FALL_DURATION,
 } from "../constants";
 import type {
   CrosshairPrompt,
+  DropKind,
+  MonsterKind,
   PlayerState,
   StructureEntity,
   SurvivalEvent,
@@ -21,6 +29,17 @@ import type {
   WorldState,
 } from "../types";
 import type { CameraPose } from "./cameraMath";
+
+const DROP_LABELS: Readonly<Record<DropKind, string>> = {
+  WOOD: "Gỗ",
+  STONE: "Đá",
+  BERRY: "Quả mọng",
+  FIBER: "Sợi cỏ",
+  IRON_ORE: "Quặng Sắt",
+  HIDE: "Da thú",
+  RAW_MEAT: "Thịt sống",
+  FROST_CRYSTAL: "Tinh thể Băng",
+};
 
 // ============================================================================
 // Screen-Center Crosshair Raycast Helpers
@@ -35,19 +54,16 @@ export function targetAimCheck(
   maxPlayerRange: number,
   maxPerpRadius: number
 ): { playerDist: number; perpDist: number } | null {
-  // 1. Validate physical player reach (independent of FPS vs TPS camera offset)
   const pdx = tx - player.x;
   const pdy = ty - (player.y + PLAYER_EYE_HEIGHT);
   const pdz = tz - player.z;
   const playerDist = Math.hypot(pdx, pdy, pdz);
   if (playerDist > maxPlayerRange || playerDist < 0.05) return null;
 
-  // 2. Keep targets in front of the survivor so TPS never selects behind the player's back
   const fwdX = Math.sin(player.yaw);
   const fwdZ = -Math.cos(player.yaw);
   if (pdx * fwdX + pdz * fwdZ < -0.15) return null;
 
-  // 3. Test exact perpendicular distance to the active camera's center crosshair ray
   const rdx = tx - pose.camX;
   const rdy = ty - pose.camY;
   const rdz = tz - pose.camZ;
@@ -61,6 +77,17 @@ export function targetAimCheck(
   if (perpDist > maxPerpRadius) return null;
 
   return { playerDist, perpDist };
+}
+
+function isShelterSafeToSleep(state: WorldState): boolean {
+  const p = state.player;
+  for (let i = 0; i < state.monsters.length; i++) {
+    const m = state.monsters[i];
+    if (Math.hypot(m.x - p.x, m.z - p.z) < 16) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function resolveCrosshairPrompt(
@@ -84,8 +111,64 @@ export function resolveCrosshairPrompt(
   }
 
   const p = state.player;
+  const activeReach =
+    p.activeSlot === 3 && p.spearTier !== "none" ? SPEAR_RANGE : AXE_RANGE;
 
-  // 1. Best matching nearby Campfire to refuel
+  // 0. Summit Beacon on Snow Peak (Victory Objective!)
+  const bcn = state.beacon;
+  const beaconHit = targetAimCheck(
+    pose,
+    p,
+    bcn.x,
+    bcn.y + 2.0,
+    bcn.z,
+    BEACON_INTERACT_RADIUS,
+    1.65
+  );
+  if (beaconHit) {
+    if (bcn.status === "LIT") {
+      return {
+        kind: "BEACON",
+        label: "Cột Tín Hiệu đã rực sáng dẫn đường!",
+        keyHint: "",
+        targetId: "summit_beacon",
+      };
+    }
+    if (bcn.status === "DEFENDING") {
+      return {
+        kind: "BEACON",
+        label: `Cột Tín Hiệu đang kích hoạt — Thủ đỉnh núi (${Math.ceil(bcn.defenseTimer)}s)!`,
+        keyHint: "",
+        targetId: "summit_beacon",
+      };
+    }
+    const needIngots = Math.max(0, BEACON_REQUIRED_INGOTS - bcn.depositedIngots);
+    const needCrystals = Math.max(
+      0,
+      BEACON_REQUIRED_CRYSTALS - bcn.depositedCrystals
+    );
+    const canDeposit =
+      (needIngots > 0 && p.ironIngot > 0) ||
+      (needCrystals > 0 && p.frostCrystal > 0);
+    const willIgnite =
+      bcn.depositedIngots + Math.min(needIngots, p.ironIngot) >=
+        BEACON_REQUIRED_INGOTS &&
+      bcn.depositedCrystals + Math.min(needCrystals, p.frostCrystal) >=
+        BEACON_REQUIRED_CRYSTALS;
+
+    return {
+      kind: "BEACON",
+      label: willIgnite
+        ? `Cột Tín Hiệu · Nạp đủ nguyên liệu & Thắp sáng (Thủ ${BEACON_DEFENSE_DURATION}s)`
+        : `Cột Tín Hiệu · Thỏi Sắt ${bcn.depositedIngots}/${BEACON_REQUIRED_INGOTS} · Tinh thể Băng ${bcn.depositedCrystals}/${BEACON_REQUIRED_CRYSTALS}`,
+      keyHint: canDeposit
+        ? "E"
+        : "Cần nung Thỏi Sắt & thu Tinh thể Băng trên đỉnh tuyết",
+      targetId: "summit_beacon",
+    };
+  }
+
+  // 1. Nearby Campfire to refuel
   let bestCamp: { s: StructureEntity; perpDist: number } | null = null;
   for (let i = 0; i < state.structures.length; i++) {
     const s = state.structures[i];
@@ -119,10 +202,48 @@ export function resolveCrosshairPrompt(
     };
   }
 
-  // 2. Best matching loose resource drop on ground
+  // 2. Nearby Shelter (Sleep until Dawn when Night & safe!)
+  let bestShelter: { s: StructureEntity; perpDist: number } | null = null;
+  for (let i = 0; i < state.structures.length; i++) {
+    const s = state.structures[i];
+    if (s.kind !== "SHELTER") continue;
+    const hit = targetAimCheck(
+      pose,
+      p,
+      s.x,
+      s.y + 0.9,
+      s.z,
+      INTERACT_RANGE + 0.6,
+      1.15
+    );
+    if (hit && (!bestShelter || hit.perpDist < bestShelter.perpDist)) {
+      bestShelter = { s, perpDist: hit.perpDist };
+    }
+  }
+  if (bestShelter) {
+    if (!state.isNight) {
+      return {
+        kind: "SHELTER",
+        label: "Lều trú ẩn (chỉ ngủ qua sáng vào ban đêm)",
+        keyHint: "",
+        targetId: bestShelter.s.id,
+      };
+    }
+    const safe = isShelterSafeToSleep(state);
+    return {
+      kind: "SHELTER",
+      label: safe
+        ? "Lều trú ẩn · Nghỉ qua sáng (+25 Máu, +35 Nhiệt)"
+        : "Không thể ngủ — Sinh vật rừng đang ở quá gần!",
+      keyHint: safe ? "E" : "",
+      targetId: bestShelter.s.id,
+    };
+  }
+
+  // 3. Loose resource drops on ground
   let bestDrop: {
     id: string;
-    kind: "WOOD" | "STONE" | "BERRY";
+    kind: DropKind;
     amount: number;
     perpDist: number;
   } | null = null;
@@ -147,21 +268,42 @@ export function resolveCrosshairPrompt(
     }
   }
   if (bestDrop) {
-    const name =
-      bestDrop.kind === "WOOD"
-        ? "Gỗ"
-        : bestDrop.kind === "STONE"
-          ? "Đá"
-          : "Quả mọng";
     return {
       kind: "DROP",
-      label: `Nhặt +${bestDrop.amount} ${name}`,
+      label: `Nhặt +${bestDrop.amount} ${DROP_LABELS[bestDrop.kind]}`,
       keyHint: "E",
       targetId: bestDrop.id,
     };
   }
 
-  // 3. Best matching Rock cluster
+  // 4. Wild Fiber Reeds
+  let bestFiber: { id: string; perpDist: number } | null = null;
+  for (let i = 0; i < state.fibers.length; i++) {
+    const f = state.fibers[i];
+    if (f.harvested) continue;
+    const hit = targetAimCheck(
+      pose,
+      p,
+      f.x,
+      f.y + 0.48,
+      f.z,
+      INTERACT_RANGE,
+      0.65
+    );
+    if (hit && (!bestFiber || hit.perpDist < bestFiber.perpDist)) {
+      bestFiber = { id: f.id, perpDist: hit.perpDist };
+    }
+  }
+  if (bestFiber) {
+    return {
+      kind: "FIBER",
+      label: `Thu hoạch Sợi cỏ (+${FIBER_PER_NODE})`,
+      keyHint: "E",
+      targetId: bestFiber.id,
+    };
+  }
+
+  // 5. Loose Rock cluster
   let bestRock: { id: string; perpDist: number } | null = null;
   for (let i = 0; i < state.rocks.length; i++) {
     const r = state.rocks[i];
@@ -188,7 +330,7 @@ export function resolveCrosshairPrompt(
     };
   }
 
-  // 4. Best matching Berry Bush
+  // 6. Berry Bush
   let bestBush: { id: string; perpDist: number } | null = null;
   for (let i = 0; i < state.berryBushes.length; i++) {
     const b = state.berryBushes[i];
@@ -215,11 +357,41 @@ export function resolveCrosshairPrompt(
     };
   }
 
-  // 5. Best matching Monster in melee range
+  // 6b. Snow Peak Frost Crystal Cluster
+  let bestCrystal: { id: string; perpDist: number } | null = null;
+  for (let i = 0; i < state.frostCrystals.length; i++) {
+    const fc = state.frostCrystals[i];
+    if (fc.harvested) continue;
+    const hit = targetAimCheck(
+      pose,
+      p,
+      fc.x,
+      fc.y + 0.52,
+      fc.z,
+      INTERACT_RANGE + 0.2,
+      0.78
+    );
+    if (hit && (!bestCrystal || hit.perpDist < bestCrystal.perpDist)) {
+      bestCrystal = { id: fc.id, perpDist: hit.perpDist };
+    }
+  }
+  if (bestCrystal) {
+    return {
+      kind: "FROST_CRYSTAL",
+      label: "Thu thập Tinh thể Băng (+1)",
+      keyHint: "E",
+      targetId: bestCrystal.id,
+    };
+  }
+
+  // 7. Monster in melee range (shows STAGGERED / WINDUP status)
   let bestMonster: {
     id: string;
+    kind: MonsterKind;
     hp: number;
     maxHp: number;
+    staggered: boolean;
+    windingUp: boolean;
     perpDist: number;
   } | null = null;
   for (let i = 0; i < state.monsters.length; i++) {
@@ -230,28 +402,82 @@ export function resolveCrosshairPrompt(
       m.x,
       m.y + 1.05,
       m.z,
-      AXE_RANGE + 0.8,
-      0.85
+      activeReach + 0.85,
+      0.88
     );
     if (hit && (!bestMonster || hit.perpDist < bestMonster.perpDist)) {
       bestMonster = {
         id: m.id,
+        kind: m.kind,
         hp: m.hp,
         maxHp: m.maxHp,
+        staggered: m.staggerTimer > 0,
+        windingUp: m.attackPhase === "WINDUP",
         perpDist: hit.perpDist,
       };
     }
   }
   if (bestMonster) {
+    const name =
+      bestMonster.kind === "FROST_WOLF" ? "Sói Băng" : "Sinh vật rừng";
+    const tag = bestMonster.staggered
+      ? " · CHOÁNG (x1.8)"
+      : bestMonster.windingUp
+        ? " · SẮP VUNG ĐÒN!"
+        : "";
     return {
       kind: "MONSTER",
-      label: `Sinh vật rừng (${Math.ceil(bestMonster.hp)}/${bestMonster.maxHp} HP)`,
-      keyHint: "Chuột trái đánh",
+      label: `${name} (${Math.ceil(bestMonster.hp)}/${bestMonster.maxHp} HP)${tag}`,
+      keyHint: bestMonster.windingUp
+        ? "Chuột phải Đỡ/Parry · Chuột trái đánh"
+        : "Chuột trái đánh (giữ 0.35s đánh mạnh)",
       targetId: bestMonster.id,
     };
   }
 
-  // 6. Best matching Live Tree (clamped vertically along actual trunk height & radius)
+  // 8. Iron Ore Vein (requires Stone/Iron Pickaxe on slot 2)
+  let bestVein: {
+    id: string;
+    hp: number;
+    maxHp: number;
+    perpDist: number;
+  } | null = null;
+  for (let i = 0; i < state.ironVeins.length; i++) {
+    const v = state.ironVeins[i];
+    if (v.depleted) continue;
+    const hit = targetAimCheck(
+      pose,
+      p,
+      v.x,
+      v.y + 0.52,
+      v.z,
+      activeReach + 0.35,
+      0.82 * v.scale
+    );
+    if (hit && (!bestVein || hit.perpDist < bestVein.perpDist)) {
+      bestVein = {
+        id: v.id,
+        hp: v.hp,
+        maxHp: v.maxHp,
+        perpDist: hit.perpDist,
+      };
+    }
+  }
+  if (bestVein) {
+    const usingPick = p.activeSlot === 2 && p.pickaxeTier !== "none";
+    return {
+      kind: "IRON_VEIN",
+      label: usingPick
+        ? `Đào Vỉa Quặng Sắt (${bestVein.hp}/${bestVein.maxHp})`
+        : p.pickaxeTier !== "none"
+          ? "Vỉa Quặng Sắt — Bấm phím [2] cầm Cuốc để đào"
+          : "Vỉa Quặng Sắt — Chế tạo Cuốc đá ở Bàn chế tạo",
+      keyHint: usingPick ? "Chuột trái đào" : "",
+      targetId: bestVein.id,
+    };
+  }
+
+  // 9. Live Tree (clamped vertically along actual trunk height & radius)
   let bestTree: {
     id: string;
     kind: TreeKind;
@@ -279,7 +505,7 @@ export function resolveCrosshairPrompt(
       t.x,
       sampleY,
       t.z,
-      AXE_RANGE + t.trunkRadius * 0.55,
+      activeReach + t.trunkRadius * 0.55,
       t.trunkRadius + 0.44
     );
     if (hit && (!bestTree || hit.perpDist < bestTree.perpDist)) {
@@ -297,7 +523,7 @@ export function resolveCrosshairPrompt(
     return {
       kind: "TREE",
       label: `Chặt ${treeLabel} (${bestTree.hp}/${bestTree.maxHp})`,
-      keyHint: "Chuột trái",
+      keyHint: "Chuột trái (giữ đánh mạnh)",
       targetId: bestTree.id,
     };
   }
@@ -306,141 +532,7 @@ export function resolveCrosshairPrompt(
 }
 
 // ============================================================================
-// Melee Strike Resolution (Trees & Night Stalkers)
-// ============================================================================
-
-export function resolveAxeStrike(
-  state: WorldState,
-  pose: CameraPose,
-  events: SurvivalEvent[]
-): void {
-  const p = state.player;
-
-  // 1. Prioritize striking a Monster inside axe reach along the active crosshair ray
-  let hitMonsterIdx = -1;
-  let bestMonsterPerp = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < state.monsters.length; i++) {
-    const m = state.monsters[i];
-    const align = targetAimCheck(
-      pose,
-      p,
-      m.x,
-      m.y + 1.05,
-      m.z,
-      AXE_RANGE + 0.55,
-      0.92
-    );
-    if (align && align.perpDist < bestMonsterPerp) {
-      bestMonsterPerp = align.perpDist;
-      hitMonsterIdx = i;
-    }
-  }
-
-  if (hitMonsterIdx !== -1) {
-    const m = state.monsters[hitMonsterIdx];
-    m.hp -= AXE_MONSTER_DAMAGE;
-    m.hitFlashTimer = 0.16;
-    const kbX = Math.sin(p.yaw);
-    const kbZ = -Math.cos(p.yaw);
-    m.vx = kbX * 6.5;
-    m.vz = kbZ * 6.5;
-    if (m.hp <= 0) {
-      events.push({
-        type: "MONSTER_DEAD",
-        monsterId: m.id,
-        x: m.x,
-        y: m.y + 1,
-        z: m.z,
-      });
-      state.monsters.splice(hitMonsterIdx, 1);
-    } else {
-      events.push({
-        type: "MONSTER_HIT",
-        monsterId: m.id,
-        x: m.x,
-        y: m.y + 1.05,
-        z: m.z,
-      });
-    }
-    return;
-  }
-
-  // 2. Otherwise check closest live Tree along the active crosshair ray
-  let hitTreeIdx = -1;
-  let bestTreePerp = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < state.trees.length; i++) {
-    const t = state.trees[i];
-    if (!t.alive) continue;
-    const along = Math.max(
-      0.3,
-      (t.x - pose.camX) * pose.aimDirX +
-        (t.y + 1.4 - pose.camY) * pose.aimDirY +
-        (t.z - pose.camZ) * pose.aimDirZ
-    );
-    const maxSampleY = t.y + Math.min(3.4, t.height * 0.72);
-    const sampleY = Math.max(
-      t.y + 0.35,
-      Math.min(maxSampleY, pose.camY + pose.aimDirY * along)
-    );
-    const align = targetAimCheck(
-      pose,
-      p,
-      t.x,
-      sampleY,
-      t.z,
-      AXE_RANGE + 0.25 + t.trunkRadius * 0.55,
-      t.trunkRadius + 0.5
-    );
-    if (align && align.perpDist < bestTreePerp) {
-      bestTreePerp = align.perpDist;
-      hitTreeIdx = i;
-    }
-  }
-
-  if (hitTreeIdx !== -1) {
-    const tree = state.trees[hitTreeIdx];
-    tree.hp -= 1;
-    events.push({ type: "CHOP", x: tree.x, y: tree.y + 1.2, z: tree.z });
-
-    if (tree.hp <= 0) {
-      tree.alive = false;
-      const dx = tree.x - p.x;
-      const dz = tree.z - p.z;
-      const len = Math.hypot(dx, dz) || 1;
-      const fallDuration =
-        TREE_FALL_DURATION * (0.86 + Math.min(0.48, tree.height / 32));
-      state.fallingTrees.push({
-        id: tree.id,
-        kind: tree.kind,
-        x: tree.x,
-        y: tree.y,
-        z: tree.z,
-        height: tree.height,
-        trunkRadius: tree.trunkRadius,
-        scale: tree.scale,
-        yaw: tree.yaw,
-        leanX: tree.leanX,
-        leanZ: tree.leanZ,
-        woodYield: tree.woodYield,
-        fallReachFactor: tree.fallReachFactor,
-        fallDirX: dx / len,
-        fallDirZ: dz / len,
-        timer: 0,
-        duration: fallDuration,
-      });
-      events.push({
-        type: "TREE_FALL",
-        treeId: tree.id,
-        x: tree.x,
-        y: tree.y,
-        z: tree.z,
-      });
-    }
-  }
-}
-
-// ============================================================================
-// Interact Action (`E`: Refuel Campfire, Collect Rock, Harvest Berries, Pick Up Drop)
+// Interact Action (`E`: Refuel, Sleep at Shelter, Gather Fiber/Rock/Berry/Drop)
 // ============================================================================
 
 export function resolveInteractAction(
@@ -453,13 +545,92 @@ export function resolveInteractAction(
   }
 
   const prompt = state.crosshairPrompt;
-  if (prompt.kind === "CAMPFIRE" && prompt.targetId && p.wood >= 1) {
+  if (prompt.kind === "BEACON" && state.beacon.status === "UNLIT") {
+    const bcn = state.beacon;
+    const needIngots = Math.max(0, BEACON_REQUIRED_INGOTS - bcn.depositedIngots);
+    const needCrystals = Math.max(
+      0,
+      BEACON_REQUIRED_CRYSTALS - bcn.depositedCrystals
+    );
+    const ingotsAdded = Math.min(needIngots, p.ironIngot);
+    const crystalsAdded = Math.min(needCrystals, p.frostCrystal);
+
+    if (ingotsAdded > 0 || crystalsAdded > 0) {
+      p.ironIngot -= ingotsAdded;
+      p.frostCrystal -= crystalsAdded;
+      bcn.depositedIngots += ingotsAdded;
+      bcn.depositedCrystals += crystalsAdded;
+      p.interactCooldown = 0.25;
+      events.push({
+        type: "BEACON_DEPOSIT",
+        ingotsAdded,
+        crystalsAdded,
+        depositedIngots: bcn.depositedIngots,
+        depositedCrystals: bcn.depositedCrystals,
+      });
+
+      if (
+        bcn.depositedIngots >= BEACON_REQUIRED_INGOTS &&
+        bcn.depositedCrystals >= BEACON_REQUIRED_CRYSTALS
+      ) {
+        bcn.status = "DEFENDING";
+        bcn.defenseTimer = bcn.defenseDuration;
+        bcn.waveSpawnTimer = 1.4;
+        events.push({
+          type: "BEACON_IGNITE",
+          x: bcn.x,
+          y: bcn.y,
+          z: bcn.z,
+        });
+      }
+    }
+  } else if (prompt.kind === "FROST_CRYSTAL" && prompt.targetId) {
+    const fc = state.frostCrystals.find((c) => c.id === prompt.targetId);
+    if (fc && !fc.harvested) {
+      fc.harvested = true;
+      fc.regrowTimer = FROST_CRYSTAL_REGROW_SECONDS;
+      p.frostCrystal += 1;
+      p.interactCooldown = INTERACT_COOLDOWN;
+      events.push({ type: "PICKUP", kind: "FROST_CRYSTAL", amount: 1 });
+    }
+  } else if (prompt.kind === "CAMPFIRE" && prompt.targetId && p.wood >= 1) {
     const fire = state.structures.find((s) => s.id === prompt.targetId);
     if (fire && fire.kind === "CAMPFIRE" && fire.fuel < fire.maxFuel - 0.5) {
       p.wood -= 1;
       fire.fuel = Math.min(fire.maxFuel, fire.fuel + CAMPFIRE_REFUEL_SECONDS);
       p.interactCooldown = INTERACT_COOLDOWN;
       events.push({ type: "REFUEL", structureId: fire.id });
+    }
+  } else if (prompt.kind === "SHELTER" && state.isNight) {
+    if (isShelterSafeToSleep(state)) {
+      state.dayTime = 2;
+      state.isNight = false;
+      state.dayNumber += 1;
+      state.nightsSurvived += 1;
+      const isNewRecord = state.nightsSurvived > state.bestNights;
+      if (isNewRecord) {
+        state.bestNights = state.nightsSurvived;
+      }
+      p.hp = Math.min(p.maxHp, p.hp + 25);
+      p.warmth = Math.min(p.maxWarmth, p.warmth + 35);
+      p.interactCooldown = 0.6;
+      events.push({
+        type: "SLEEP_TO_DAWN",
+        nightsSurvived: state.nightsSurvived,
+        isNewRecord,
+      });
+      if (isNewRecord) {
+        events.push({ type: "NEW_RECORD", bestNights: state.bestNights });
+      }
+    }
+  } else if (prompt.kind === "FIBER" && prompt.targetId) {
+    const fib = state.fibers.find((f) => f.id === prompt.targetId);
+    if (fib && !fib.harvested) {
+      fib.harvested = true;
+      fib.regrowTimer = FIBER_REGROW_SECONDS;
+      p.fiber += FIBER_PER_NODE;
+      p.interactCooldown = INTERACT_COOLDOWN;
+      events.push({ type: "PICKUP", kind: "FIBER", amount: FIBER_PER_NODE });
     }
   } else if (prompt.kind === "ROCK" && prompt.targetId) {
     const rock = state.rocks.find((r) => r.id === prompt.targetId);
@@ -488,7 +659,12 @@ export function resolveInteractAction(
       const drop = state.drops[dIdx];
       if (drop.kind === "WOOD") p.wood += drop.amount;
       else if (drop.kind === "STONE") p.stone += drop.amount;
-      else p.berries += drop.amount;
+      else if (drop.kind === "BERRY") p.berries += drop.amount;
+      else if (drop.kind === "FIBER") p.fiber += drop.amount;
+      else if (drop.kind === "IRON_ORE") p.ironOre += drop.amount;
+      else if (drop.kind === "HIDE") p.hide += drop.amount;
+      else if (drop.kind === "RAW_MEAT") p.rawMeat += drop.amount;
+      else if (drop.kind === "FROST_CRYSTAL") p.frostCrystal += drop.amount;
       p.interactCooldown = INTERACT_COOLDOWN;
       events.push({ type: "PICKUP", kind: drop.kind, amount: drop.amount });
       state.drops.splice(dIdx, 1);

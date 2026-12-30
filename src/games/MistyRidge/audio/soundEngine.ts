@@ -93,10 +93,95 @@ export class MistySoundEngine {
     src.stop(start + dur + 0.02);
   }
 
-  public swing(): void {
+  public swing(heavy = false): void {
     const ctx = this.ready();
     if (!ctx) return;
-    this.playNoise(ctx, ctx.currentTime, 0.12, "bandpass", 920, 280, 1.8, 0.16);
+    this.playNoise(
+      ctx,
+      ctx.currentTime,
+      heavy ? 0.19 : 0.12,
+      "bandpass",
+      heavy ? 640 : 920,
+      heavy ? 180 : 280,
+      1.7,
+      heavy ? 0.24 : 0.16
+    );
+  }
+
+  public parry(hasShield: boolean): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Resonant metallic/wood clang + harmonic shimmer confirming Timed Parry!
+    const baseFreqs = hasShield ? [620, 1180, 1740] : [420, 880, 1320];
+    baseFreqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx === 0 ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.92, now + 0.34);
+      g.gain.setValueAtTime((idx === 0 ? 0.32 : 0.15) * this.volume, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.38);
+    });
+    this.playNoise(ctx, now, 0.08, "highpass", 2400, 950, 1.4, 0.26);
+  }
+
+  public blockHit(hasShield: boolean): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(hasShield ? 175 : 230, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.11);
+    g.gain.setValueAtTime(0.3 * this.volume, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+    this.playNoise(ctx, now, 0.07, "bandpass", 1100, 380, 1.5, 0.2);
+  }
+
+  public mine(effective: boolean): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = effective ? "triangle" : "sine";
+    osc.frequency.setValueAtTime(effective ? 1020 : 310, now);
+    osc.frequency.exponentialRampToValueAtTime(effective ? 520 : 180, now + 0.15);
+    g.gain.setValueAtTime((effective ? 0.26 : 0.16) * this.volume, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
+    this.playNoise(ctx, now, 0.07, "highpass", 1800, 700, 1.6, 0.2);
+  }
+
+  public windupTelegraph(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(195, now + 0.24);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.18 * this.volume, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.3);
   }
 
   public chop(): void {
@@ -303,14 +388,68 @@ export class MistySoundEngine {
     });
   }
 
+  public beaconIgnite(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const chord = [196, 293.66, 392, 587.33];
+    chord.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx < 2 ? "sawtooth" : "triangle";
+      osc.frequency.setValueAtTime(freq * 0.85, now);
+      osc.frequency.exponentialRampToValueAtTime(freq, now + 0.45);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime((idx === 0 ? 0.18 : 0.11) * this.volume, now + 0.12);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.45);
+    });
+    this.playNoise(ctx, now, 0.65, "bandpass", 420, 1900, 1.4, 0.24);
+  }
+
+  public victoryFanfare(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [392, 493.88, 587.33, 783.99, 987.77];
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.12;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.2 * this.volume, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.95);
+    });
+  }
+
   public playEvents(events: SurvivalEvent[]): void {
     for (const ev of events) {
       switch (ev.type) {
         case "PLAYER_SWING":
-          this.swing();
+          this.swing(ev.heavy);
           break;
         case "CHOP":
           this.chop();
+          break;
+        case "MINE":
+          this.mine(ev.effective);
+          break;
+        case "PARRY":
+          this.parry(ev.hasShield);
+          break;
+        case "BLOCK_HIT":
+          this.blockHit(ev.hasShield);
+          break;
+        case "MONSTER_WINDUP":
+          this.windupTelegraph();
           break;
         case "TREE_FALL":
           this.treeFall();
@@ -320,6 +459,7 @@ export class MistySoundEngine {
           this.pickup();
           break;
         case "BUILD":
+        case "CRAFT":
         case "REFUEL":
           this.build();
           break;
@@ -330,6 +470,7 @@ export class MistySoundEngine {
         case "MONSTER_DEAD":
         case "FENCE_HIT":
         case "FENCE_BROKEN":
+        case "TRAP_TRIGGER":
           this.hit(false);
           break;
         case "PLAYER_HURT":
@@ -342,10 +483,20 @@ export class MistySoundEngine {
           this.footstep(ev.sprint);
           break;
         case "DAWN_SURVIVED":
+        case "SLEEP_TO_DAWN":
           this.dawnChime();
           break;
         case "NIGHT_START":
           this.monsterGrowl(18);
+          break;
+        case "BEACON_DEPOSIT":
+          this.build();
+          break;
+        case "BEACON_IGNITE":
+          this.beaconIgnite();
+          break;
+        case "VICTORY":
+          this.victoryFanfare();
           break;
         default:
           break;

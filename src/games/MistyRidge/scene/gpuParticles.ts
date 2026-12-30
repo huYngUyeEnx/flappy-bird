@@ -80,11 +80,13 @@ export class MistyRidgeGpuParticles {
   private readonly ambientPoints: THREE.Points;
   private readonly uAmbientCenter = { value: new THREE.Vector3(0, 0, 0) };
 
-  // 4. Short amplitude-capped camera shake
+  // 4. Short amplitude-capped camera shake + zero-allocation scratch objects
   private shakeIntensity = 0;
   private shakeTimer = 0;
   private shakeDuration = 0.14;
   private shakeSeed = 0;
+  private readonly tmpColor = new THREE.Color();
+  private readonly tmpShake: CameraShakeOffset = { x: 0, y: 0, roll: 0 };
 
   constructor(
     scene: THREE.Scene,
@@ -413,10 +415,10 @@ export class MistyRidgeGpuParticles {
   ): void {
     const scale = GRAPHICS_PRESETS[this.quality].particleScale;
     const count = Math.max(8, Math.round(baseCount * scale));
-    const col = new THREE.Color(colorHex);
-    const cr = col.r * hdrBoost;
-    const cg = col.g * hdrBoost;
-    const cb = col.b * hdrBoost;
+    this.tmpColor.setHex(colorHex);
+    const cr = this.tmpColor.r * hdrBoost;
+    const cg = this.tmpColor.g * hdrBoost;
+    const cb = this.tmpColor.b * hdrBoost;
 
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
@@ -473,10 +475,10 @@ export class MistyRidgeGpuParticles {
   ): void {
     const scale = GRAPHICS_PRESETS[this.quality].particleScale;
     const count = Math.max(4, Math.round(baseCount * scale));
-    const col = new THREE.Color(colorHex);
-    const cr = col.r * hdrBoost;
-    const cg = col.g * hdrBoost;
-    const cb = col.b * hdrBoost;
+    this.tmpColor.setHex(colorHex);
+    const cr = this.tmpColor.r * hdrBoost;
+    const cg = this.tmpColor.g * hdrBoost;
+    const cb = this.tmpColor.b * hdrBoost;
 
     for (let i = 0; i < count; i++) {
       const spreadA = Math.random() * Math.PI * 2;
@@ -505,14 +507,71 @@ export class MistyRidgeGpuParticles {
   public handleEvents(events: SurvivalEvent[]): void {
     for (const ev of events) {
       if (ev.type === "CHOP") {
-        this.spawnDirectionalBurst(ev.x, ev.y, ev.z, 0, 0.55, 0, 0xd4a46a, 14, 2.2, 1.0);
-        this.triggerShake(0.03, 0.1);
+        this.spawnDirectionalBurst(
+          ev.x,
+          ev.y,
+          ev.z,
+          0,
+          0.55,
+          0,
+          0xd4a46a,
+          ev.heavy ? 22 : 14,
+          ev.heavy ? 2.8 : 2.2,
+          1.0
+        );
+        this.triggerShake(ev.heavy ? 0.048 : 0.03, ev.heavy ? 0.13 : 0.1);
+      } else if (ev.type === "MINE") {
+        this.spawnDirectionalBurst(
+          ev.x,
+          ev.y,
+          ev.z,
+          0,
+          0.6,
+          0,
+          ev.effective ? 0xffd56b : 0x9ca3af,
+          ev.effective ? 18 : 8,
+          ev.effective ? 3.2 : 1.9,
+          ev.effective ? 1.85 : 1.0
+        );
+        this.triggerShake(ev.effective ? 0.04 : 0.02, 0.1);
       } else if (ev.type === "TREE_FALL") {
         this.spawnDirectionalBurst(ev.x, ev.y + 1.2, ev.z, 0, 0.7, 0, 0x5ca94b, 20, 2.6, 1.0);
         this.triggerShake(0.048, 0.2);
       } else if (ev.type === "BUILD") {
-        const tint = ev.kind === "CAMPFIRE" ? 0xffa63a : 0x7fd17a;
-        this.spawnSkirtBurst(ev.x, ev.y, ev.z, tint, 26, ev.kind === "CAMPFIRE" ? 3.8 : 2.8, 1.55);
+        const tint =
+          ev.kind === "CAMPFIRE" || ev.kind === "FURNACE" ? 0xffa63a : 0x7fd17a;
+        this.spawnSkirtBurst(
+          ev.x,
+          ev.y,
+          ev.z,
+          tint,
+          26,
+          ev.kind === "CAMPFIRE" ? 3.8 : 2.8,
+          1.55
+        );
+      } else if (ev.type === "PARRY") {
+        // Brilliant golden spark shower + shock ring on Timed Parry!
+        this.spawnDirectionalBurst(ev.x, ev.y, ev.z, 0, 0.8, 0, 0xffe26b, 28, 3.9, 2.2);
+        this.spawnSkirtBurst(ev.x, ev.y - 0.85, ev.z, 0xffd147, 18, 2.6, 1.9);
+        this.triggerShake(0.068, 0.14);
+      } else if (ev.type === "BLOCK_HIT") {
+        this.spawnDirectionalBurst(
+          ev.x,
+          ev.y,
+          ev.z,
+          0,
+          0.55,
+          0,
+          ev.hasShield ? 0xcbd5e1 : 0xd9a86c,
+          14,
+          2.6,
+          1.35
+        );
+        this.triggerShake(0.042, 0.11);
+      } else if (ev.type === "MONSTER_WINDUP") {
+        this.spawnDirectionalBurst(ev.x, ev.y, ev.z, 0, 0.5, 0, 0xff6229, 10, 1.6, 1.85);
+      } else if (ev.type === "TRAP_TRIGGER") {
+        this.spawnDirectionalBurst(ev.x, ev.y, ev.z, 0, 0.65, 0, 0xef4444, 10, 2.1, 1.3);
       } else if (ev.type === "REFUEL") {
         this.triggerShake(0.02, 0.08);
       } else if (ev.type === "FENCE_HIT") {
@@ -520,8 +579,20 @@ export class MistyRidgeGpuParticles {
       } else if (ev.type === "FENCE_BROKEN") {
         this.triggerShake(0.042, 0.14);
       } else if (ev.type === "MONSTER_HIT") {
-        this.spawnDirectionalBurst(ev.x, ev.y, ev.z, 0, 0.6, 0, 0xff5a52, 14, 2.5, 1.4);
-        this.triggerShake(0.048, 0.13);
+        const tint = ev.riposte ? 0xffd652 : ev.heavy ? 0xff8042 : 0xff5a52;
+        this.spawnDirectionalBurst(
+          ev.x,
+          ev.y,
+          ev.z,
+          0,
+          0.6,
+          0,
+          tint,
+          ev.riposte || ev.heavy ? 22 : 14,
+          ev.riposte ? 3.4 : 2.5,
+          ev.riposte ? 1.9 : 1.4
+        );
+        this.triggerShake(ev.riposte || ev.heavy ? 0.068 : 0.048, 0.14);
       } else if (ev.type === "MONSTER_DEAD") {
         this.spawnSkirtBurst(ev.x, ev.y - 0.8, ev.z, 0xff7043, 24, 3.0, 1.65);
         this.triggerShake(0.068, 0.16);
@@ -544,17 +615,19 @@ export class MistyRidgeGpuParticles {
 
   public sampleCameraShake(dt: number): CameraShakeOffset {
     if (!this.cameraShakeEnabled || this.shakeTimer <= 0) {
-      return { x: 0, y: 0, roll: 0 };
+      this.tmpShake.x = 0;
+      this.tmpShake.y = 0;
+      this.tmpShake.roll = 0;
+      return this.tmpShake;
     }
     this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     const decay = this.shakeTimer / this.shakeDuration;
     const amp = this.shakeIntensity * decay * decay;
     const t = this.shakeSeed + (this.shakeDuration - this.shakeTimer) * 58;
-    return {
-      x: Math.sin(t * 1.3) * amp,
-      y: Math.cos(t * 1.9) * amp * 0.78,
-      roll: Math.sin(t * 1.1) * amp * 0.18,
-    };
+    this.tmpShake.x = Math.sin(t * 1.3) * amp;
+    this.tmpShake.y = Math.cos(t * 1.9) * amp * 0.78;
+    this.tmpShake.roll = Math.sin(t * 1.1) * amp * 0.18;
+    return this.tmpShake;
   }
 
   public update(

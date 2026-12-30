@@ -143,7 +143,12 @@ export function computeTpsSafeDistance(state: WorldState): number {
     if (!blocked) {
       for (let sIdx = 0; sIdx < state.structures.length; sIdx++) {
         const st = state.structures[sIdx];
-        if (st.kind === "FENCE" && Math.hypot(sx - st.x, sz - st.z) < 1.05) {
+        if (
+          (st.kind === "FENCE" ||
+            st.kind === "STONE_WALL" ||
+            st.kind === "SHELTER") &&
+          Math.hypot(sx - st.x, sz - st.z) < 1.15
+        ) {
           blocked = true;
           break;
         }

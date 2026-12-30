@@ -1,20 +1,37 @@
 import {
   AXE_HIT_TIME,
   AXE_SWING_DURATION,
+  BANDAGE_HEAL_AMOUNT,
+  BEACON_DEFENSE_DURATION,
+  BEACON_REQUIRED_CRYSTALS,
+  BEACON_REQUIRED_INGOTS,
   BERRY_HEAL_AMOUNT,
   CAMPFIRE_WARMTH_RADIUS,
+  COOKED_MEAT_HEAL_AMOUNT,
+  COOKED_MEAT_WARMTH_GAIN,
   DAY_CYCLE_SECONDS,
   DAY_DURATION_SECONDS,
+  FURNACE_WARMTH_RADIUS,
+  FUR_COAT_WARMTH_REDUCTION,
+  HEAVY_CHARGE_THRESHOLD,
   HYPOTHERMIA_HP_DRAIN,
   MAX_HP,
   MAX_STAMINA,
   MAX_WARMTH,
   RECIPES,
-  STAMINA_SWING_COST,
+  ROASTED_BERRY_HEAL_AMOUNT,
+  ROASTED_BERRY_WARMTH_GAIN,
+  SHELTER_WARMTH_RADIUS,
+  SHELTER_WARMTH_REDUCTION,
+  SNOW_LINE_Y,
   START_DAY_TIME_SECONDS,
+  SUMMIT_X,
+  SUMMIT_Z,
   TPS_DESIRED_DIST,
   WARMTH_CAMPFIRE_REGEN,
   WARMTH_DAY_REGEN,
+  WARMTH_FROSTBITE_MULT,
+  WARMTH_LANTERN_REGEN,
   WARMTH_NIGHT_BASE_DRAIN,
   WARMTH_NIGHT_ESCALATION,
   WARMTH_TORCH_REGEN,
@@ -24,28 +41,34 @@ import type {
   CameraMode,
   CraftRecipeId,
   HudSnapshot,
+  PlacementKind,
   SimulationResult,
   SurvivalEvent,
   SurvivalInput,
   WorldState,
 } from "../types";
 import { computeCameraPose } from "./cameraMath";
+import {
+  resolvePlayerMeleeStrike,
+  updateCombatTimersAndStance,
+} from "./combat";
+import {
+  executeCraftCommand,
+  getNearbyStations,
+  hasEnoughResources,
+} from "./crafting";
 import { updateMonsters } from "./monsterAI";
 import { stepFallingTreesAndDrops, stepPlayerMovement } from "./physics";
 import {
-  canAffordRecipe,
   cancelPlacementMode,
   computeBlueprintPreview,
   placeActiveBlueprint,
 } from "./placement";
-import {
-  resolveAxeStrike,
-  resolveCrosshairPrompt,
-  resolveInteractAction,
-} from "./targeting";
+import { resolveCrosshairPrompt, resolveInteractAction } from "./targeting";
 import { generateWorldNodes, getGroundHeight } from "./worldGen";
 
 export { canAffordRecipe, cancelPlacementMode } from "./placement";
+export { checkRecipeAvailability, getNearbyStations } from "./crafting";
 
 // ============================================================================
 // Initial State & Lightweight HUD Snapshot
@@ -56,8 +79,10 @@ export function createInitialWorldState(
   seed = WORLD_SEED,
   startPlaying = false
 ): WorldState {
-  const { trees, rocks, berryBushes } = generateWorldNodes(seed);
+  const { trees, rocks, berryBushes, fibers, ironVeins, frostCrystals } =
+    generateWorldNodes(seed);
   const spawnY = getGroundHeight(0, 0);
+  const summitY = getGroundHeight(SUMMIT_X, SUMMIT_Z);
 
   return {
     worldSeed: seed,
@@ -66,8 +91,11 @@ export function createInitialWorldState(
     dayNumber: 1,
     nightsSurvived: 0,
     bestNights,
+    monstersSlain: 0,
+    endlessMode: false,
     isNight: false,
     gameOverCause: null,
+    hitstopTimer: 0,
     player: {
       x: 0,
       y: spawnY,
@@ -75,7 +103,7 @@ export function createInitialWorldState(
       vx: 0,
       vy: 0,
       vz: 0,
-      yaw: 0, // Looks straight north (-Z) toward the misty Hanoi skyline!
+      yaw: 0,
       pitch: -0.05,
       grounded: true,
       hp: MAX_HP,
@@ -87,22 +115,66 @@ export function createInitialWorldState(
       wood: 0,
       stone: 0,
       berries: 0,
+      fiber: 0,
+      ironOre: 0,
+      ironIngot: 0,
+      hide: 0,
+      rawMeat: 0,
+      cookedMeat: 0,
+      roastedBerries: 0,
+      bandages: 0,
+      frostCrystal: 0,
+      axeTier: "stone",
+      pickaxeTier: "none",
+      spearTier: "none",
+      shieldTier: "none",
+      lightGear: "none",
+      hasFurCoat: false,
       hasTorch: false,
       torchLit: false,
+      activeSlot: 1,
+      quickBuildKind: "FENCE",
       swingTimer: 0,
       swingDuration: AXE_SWING_DURATION,
       swingHitApplied: false,
+      swingIsHeavy: false,
+      swingWeapon: "AXE",
+      swingBufferTimer: 0,
+      swingBufferHeavy: false,
+      chargeTime: 0,
+      isBlocking: false,
+      blockHeldTime: 0,
+      parryBonusTimer: 0,
+      parryFlashTimer: 0,
       interactCooldown: 0,
       stepAccum: 0,
       hurtFlashTimer: 0,
       isMoving: false,
       isSprinting: false,
       nearCampfire: false,
+      nearShelter: false,
+      nearFurnaceHeat: false,
+      inSnowZone: false,
+      isFrostbitten: false,
+    },
+    beacon: {
+      x: SUMMIT_X,
+      y: summitY,
+      z: SUMMIT_Z,
+      status: "UNLIT",
+      depositedIngots: 0,
+      depositedCrystals: 0,
+      defenseTimer: BEACON_DEFENSE_DURATION,
+      defenseDuration: BEACON_DEFENSE_DURATION,
+      waveSpawnTimer: 1.5,
     },
     trees,
     fallingTrees: [],
     rocks,
     berryBushes,
+    fibers,
+    ironVeins,
+    frostCrystals,
     drops: [],
     structures: [],
     monsters: [],
@@ -111,15 +183,26 @@ export function createInitialWorldState(
     blueprintPreview: null,
     crosshairPrompt: null,
     monsterSpawnTimer: 4.5,
+    snowMonsterSpawnTimer: 4.0,
     rngState: (seed ^ 0x9e3779b9) >>> 0,
     nextEntitySeq: 1,
   };
+}
+
+export function continueEndlessMode(state: WorldState): void {
+  if (state.phase === "VICTORY") {
+    state.endlessMode = true;
+    state.phase = "PLAYING";
+  }
 }
 
 export function createHudSnapshot(state: WorldState): HudSnapshot {
   const secondsToPhaseFlip = state.isNight
     ? Math.max(0, DAY_CYCLE_SECONDS - state.dayTime)
     : Math.max(0, DAY_DURATION_SECONDS - state.dayTime);
+  const p = state.player;
+  const b = state.beacon;
+  const nearbyStations = getNearbyStations(state);
 
   return {
     phase: state.phase,
@@ -127,22 +210,57 @@ export function createHudSnapshot(state: WorldState): HudSnapshot {
     dayNumber: state.dayNumber,
     nightsSurvived: state.nightsSurvived,
     bestNights: state.bestNights,
+    monstersSlain: state.monstersSlain,
+    endlessMode: state.endlessMode,
     isNight: state.isNight,
     secondsToPhaseFlip,
     gameOverCause: state.gameOverCause,
-    hp: state.player.hp,
-    maxHp: state.player.maxHp,
-    stamina: state.player.stamina,
-    maxStamina: state.player.maxStamina,
-    warmth: state.player.warmth,
-    maxWarmth: state.player.maxWarmth,
-    wood: state.player.wood,
-    stone: state.player.stone,
-    berries: state.player.berries,
-    hasTorch: state.player.hasTorch,
-    torchLit: state.player.torchLit,
-    nearCampfire: state.player.nearCampfire,
-    hurtFlash: state.player.hurtFlashTimer > 0,
+    hp: p.hp,
+    maxHp: p.maxHp,
+    stamina: p.stamina,
+    maxStamina: p.maxStamina,
+    warmth: p.warmth,
+    maxWarmth: p.maxWarmth,
+    wood: p.wood,
+    stone: p.stone,
+    berries: p.berries,
+    fiber: p.fiber,
+    ironOre: p.ironOre,
+    ironIngot: p.ironIngot,
+    hide: p.hide,
+    rawMeat: p.rawMeat,
+    cookedMeat: p.cookedMeat,
+    roastedBerries: p.roastedBerries,
+    bandages: p.bandages,
+    frostCrystal: p.frostCrystal,
+    axeTier: p.axeTier,
+    pickaxeTier: p.pickaxeTier,
+    spearTier: p.spearTier,
+    shieldTier: p.shieldTier,
+    lightGear: p.lightGear,
+    hasFurCoat: p.hasFurCoat,
+    hasTorch: p.hasTorch,
+    torchLit: p.torchLit,
+    activeSlot: p.activeSlot,
+    quickBuildKind: p.quickBuildKind,
+    isBlocking: p.isBlocking,
+    chargeRatio: Math.min(1, p.chargeTime / HEAVY_CHARGE_THRESHOLD),
+    parryBonusActive: p.parryBonusTimer > 0,
+    parryFlash: p.parryFlashTimer > 0,
+    nearCampfire: p.nearCampfire,
+    nearShelter: p.nearShelter,
+    nearFurnaceHeat: p.nearFurnaceHeat,
+    inSnowZone: p.inSnowZone,
+    isFrostbitten: p.isFrostbitten,
+    beaconStatus: b.status,
+    beaconDefenseTimer: b.defenseTimer,
+    beaconDepositedIngots: b.depositedIngots,
+    beaconDepositedCrystals: b.depositedCrystals,
+    beaconRequiredIngots: BEACON_REQUIRED_INGOTS,
+    beaconRequiredCrystals: BEACON_REQUIRED_CRYSTALS,
+    beaconDistance: Math.round(Math.hypot(p.x - b.x, p.z - b.z)),
+    nearbyStations,
+    hurtFlash: p.hurtFlashTimer > 0,
     placementMode: state.placementMode,
     blueprintValid: state.blueprintPreview?.valid ?? false,
     blueprintReason: state.blueprintPreview?.reason ?? null,
@@ -151,9 +269,9 @@ export function createHudSnapshot(state: WorldState): HudSnapshot {
     activeCampfiresCount: state.structures.filter(
       (s) => s.kind === "CAMPFIRE" && s.fuel > 0
     ).length,
-    playerX: state.player.x,
-    playerZ: state.player.z,
-    playerYaw: state.player.yaw,
+    playerX: p.x,
+    playerZ: p.z,
+    playerYaw: p.yaw,
   };
 }
 
@@ -161,10 +279,6 @@ export function createHudSnapshot(state: WorldState): HudSnapshot {
 // Crafting, Placement Mode & Instant Aiming Refresh Commands
 // ============================================================================
 
-/**
- * Recomputes camera pose, blueprint preview & crosshair prompt immediately
- * (used when switching FPS <-> TPS via `V` or Settings so aiming never drifts).
- */
 export function refreshAimingState(
   state: WorldState,
   cameraMode: CameraMode,
@@ -187,35 +301,103 @@ export function triggerCraftOrBlueprint(
   cameraMode: CameraMode = "FPS",
   tpsCamDist = TPS_DESIRED_DIST
 ): SimulationResult {
-  const events: SurvivalEvent[] = [];
-  if (state.phase !== "PLAYING") return { state, events };
-
-  const recipe = RECIPES[recipeId];
-  if (!canAffordRecipe(state.player, recipeId)) {
-    return { state, events };
+  const res = executeCraftCommand(state, recipeId, cameraMode, tpsCamDist);
+  if (res.enteredPlacement) {
+    refreshAimingState(state, cameraMode, tpsCamDist);
   }
+  return { state, events: res.events };
+}
 
-  if (recipeId === "TORCH") {
-    state.player.wood -= recipe.woodCost;
-    state.player.hasTorch = true;
-    state.player.torchLit = true;
-    cancelPlacementMode(state);
-    events.push({ type: "TOGGLE_TORCH", lit: true });
-    return { state, events };
+function consumeBestHealingItem(
+  state: WorldState,
+  events: SurvivalEvent[]
+): boolean {
+  const p = state.player;
+  const needsHp = p.hp < p.maxHp - 0.5;
+  const needsWarmth = p.warmth < p.maxWarmth - 5;
+
+  if (p.cookedMeat > 0 && (needsHp || needsWarmth)) {
+    p.cookedMeat -= 1;
+    const prevHp = p.hp;
+    const prevW = p.warmth;
+    p.hp = Math.min(p.maxHp, p.hp + COOKED_MEAT_HEAL_AMOUNT);
+    p.warmth = Math.min(p.maxWarmth, p.warmth + COOKED_MEAT_WARMTH_GAIN);
+    events.push({
+      type: "EAT_BERRY",
+      healed: Math.round(p.hp - prevHp),
+      warmthGain: Math.round(p.warmth - prevW),
+      itemLabel: "Thịt chín",
+    });
+    return true;
   }
+  if (p.bandages > 0 && needsHp) {
+    p.bandages -= 1;
+    const prevHp = p.hp;
+    p.hp = Math.min(p.maxHp, p.hp + BANDAGE_HEAL_AMOUNT);
+    events.push({
+      type: "EAT_BERRY",
+      healed: Math.round(p.hp - prevHp),
+      warmthGain: 0,
+      itemLabel: "Băng gạc",
+    });
+    return true;
+  }
+  if (p.roastedBerries > 0 && (needsHp || needsWarmth)) {
+    p.roastedBerries -= 1;
+    const prevHp = p.hp;
+    const prevW = p.warmth;
+    p.hp = Math.min(p.maxHp, p.hp + ROASTED_BERRY_HEAL_AMOUNT);
+    p.warmth = Math.min(p.maxWarmth, p.warmth + ROASTED_BERRY_WARMTH_GAIN);
+    events.push({
+      type: "EAT_BERRY",
+      healed: Math.round(p.hp - prevHp),
+      warmthGain: Math.round(p.warmth - prevW),
+      itemLabel: "Quả nướng",
+    });
+    return true;
+  }
+  if (p.berries > 0 && needsHp) {
+    p.berries -= 1;
+    const prevHp = p.hp;
+    p.hp = Math.min(p.maxHp, p.hp + BERRY_HEAL_AMOUNT);
+    events.push({
+      type: "EAT_BERRY",
+      healed: Math.round(p.hp - prevHp),
+      warmthGain: 0,
+      itemLabel: "Quả mọng",
+    });
+    return true;
+  }
+  return false;
+}
 
-  // Enter blueprint placement mode aligned nicely perpendicular to player look
-  state.placementMode = recipeId;
-  state.blueprintYaw = Math.atan2(
-    Math.sin(state.player.yaw),
-    -Math.cos(state.player.yaw)
-  );
-  refreshAimingState(state, cameraMode, tpsCamDist);
-  return { state, events };
+function activateQuickBuildSlot(
+  state: WorldState,
+  cameraMode: CameraMode,
+  tpsCamDist: number
+): boolean {
+  const p = state.player;
+  const order: readonly PlacementKind[] = [
+    p.quickBuildKind,
+    "FENCE",
+    "SPIKE_TRAP",
+    "STONE_WALL",
+    "CAMPFIRE",
+  ];
+  for (let i = 0; i < order.length; i++) {
+    const k = order[i];
+    if (hasEnoughResources(p, RECIPES[k].costs)) {
+      state.placementMode = k;
+      state.blueprintYaw = Math.atan2(Math.sin(p.yaw), -Math.cos(p.yaw));
+      refreshAimingState(state, cameraMode, tpsCamDist);
+      return true;
+    }
+  }
+  return false;
 }
 
 // ============================================================================
-// Day / Night Cycle & Campfire Warmth Sub-Steps
+// Day / Night Cycle & Campfire / Shelter / Fur Coat Warmth Sub-Steps
 // ============================================================================
 
 function stepDayNightCycle(
@@ -250,7 +432,7 @@ function stepDayNightCycle(
   } else {
     state.isNight = state.dayTime >= DAY_DURATION_SECONDS;
     if (!wasNight && state.isNight && prevDayTime < DAY_DURATION_SECONDS) {
-      state.monsterSpawnTimer = 2.0; // First stalker appears quickly after darkness falls
+      state.monsterSpawnTimer = 2.0;
       events.push({ type: "NIGHT_START", nightNumber: state.dayNumber });
     }
   }
@@ -263,6 +445,8 @@ function stepWarmthAndCampfires(
 ): void {
   const p = state.player;
   let nearLitCampfire = false;
+  let nearShelter = false;
+  let nearFurnaceHeat = false;
 
   for (let i = 0; i < state.structures.length; i++) {
     const s = state.structures[i];
@@ -274,23 +458,71 @@ function stepWarmthAndCampfires(
       ) {
         nearLitCampfire = true;
       }
+    } else if (
+      s.kind === "FURNACE" &&
+      Math.hypot(p.x - s.x, p.z - s.z) <= FURNACE_WARMTH_RADIUS
+    ) {
+      nearFurnaceHeat = true;
+    } else if (
+      s.kind === "SHELTER" &&
+      Math.hypot(p.x - s.x, p.z - s.z) <= SHELTER_WARMTH_RADIUS
+    ) {
+      nearShelter = true;
     }
   }
+  const inSnowZone = p.y >= SNOW_LINE_Y;
+  const nearHeatSource = nearLitCampfire || nearFurnaceHeat;
+
   p.nearCampfire = nearLitCampfire;
+  p.nearShelter = nearShelter;
+  p.nearFurnaceHeat = nearFurnaceHeat;
+  p.inSnowZone = inSnowZone;
+  p.isFrostbitten = inSnowZone && !nearHeatSource && !p.hasFurCoat;
+
+  const handLightWarmth =
+    p.hasTorch && p.torchLit
+      ? p.lightGear === "lantern"
+        ? WARMTH_LANTERN_REGEN
+        : WARMTH_TORCH_REGEN
+      : 0;
 
   if (nearLitCampfire) {
     p.warmth = Math.min(p.maxWarmth, p.warmth + WARMTH_CAMPFIRE_REGEN * dt);
-  } else if (state.isNight) {
-    const nightDrain =
-      WARMTH_NIGHT_BASE_DRAIN + (state.dayNumber - 1) * WARMTH_NIGHT_ESCALATION;
+  } else if (nearFurnaceHeat) {
+    p.warmth = Math.min(p.maxWarmth, p.warmth + 12.5 * dt);
+  } else if (inSnowZone) {
+    // Alpine Frostbite: ~2.2x warmth drain (both day & night!) unless Fur Coat or Campfire/Furnace!
+    let baseCold =
+      WARMTH_NIGHT_BASE_DRAIN +
+      (state.isNight ? (state.dayNumber - 1) * WARMTH_NIGHT_ESCALATION : 0);
+    if (p.hasFurCoat) {
+      // Fur Coat shields from the 2.2x Frostbite penalty and keeps alpine chill mild
+      baseCold *= 1 - FUR_COAT_WARMTH_REDUCTION;
+    } else {
+      baseCold *= WARMTH_FROSTBITE_MULT;
+    }
+    if (nearShelter) {
+      baseCold *= 1 - SHELTER_WARMTH_REDUCTION;
+    }
     const netRate =
-      p.hasTorch && p.torchLit
-        ? WARMTH_TORCH_REGEN - nightDrain * 0.55
+      handLightWarmth > 0 ? handLightWarmth * 0.65 - baseCold : -baseCold;
+    p.warmth = Math.max(0, Math.min(p.maxWarmth, p.warmth + netRate * dt));
+  } else if (state.isNight) {
+    let nightDrain =
+      WARMTH_NIGHT_BASE_DRAIN + (state.dayNumber - 1) * WARMTH_NIGHT_ESCALATION;
+    if (p.hasFurCoat) {
+      nightDrain *= 1 - FUR_COAT_WARMTH_REDUCTION;
+    }
+    if (nearShelter) {
+      nightDrain *= 1 - SHELTER_WARMTH_REDUCTION;
+    }
+    const netRate =
+      handLightWarmth > 0
+        ? handLightWarmth - nightDrain * 0.52
         : -nightDrain;
     p.warmth = Math.max(0, Math.min(p.maxWarmth, p.warmth + netRate * dt));
   } else {
-    const dayWarmth =
-      WARMTH_DAY_REGEN + (p.hasTorch && p.torchLit ? WARMTH_TORCH_REGEN : 0);
+    const dayWarmth = WARMTH_DAY_REGEN + handLightWarmth;
     p.warmth = Math.min(p.maxWarmth, p.warmth + dayWarmth * dt);
   }
 
@@ -304,6 +536,29 @@ function stepWarmthAndCampfires(
         cause: "COLD",
       });
     }
+  }
+}
+
+function stepBeaconDefense(
+  state: WorldState,
+  dt: number,
+  events: SurvivalEvent[]
+): void {
+  const bcn = state.beacon;
+  if (bcn.status !== "DEFENDING") return;
+
+  bcn.defenseTimer = Math.max(0, bcn.defenseTimer - dt);
+  if (bcn.defenseTimer <= 0) {
+    bcn.status = "LIT";
+    // Disperse active wave threats cleanly on Beacon blast
+    state.monsters.length = 0;
+    cancelPlacementMode(state);
+    state.phase = "VICTORY";
+    events.push({
+      type: "VICTORY",
+      nightsSurvived: state.nightsSurvived,
+      monstersSlain: state.monstersSlain,
+    });
   }
 }
 
@@ -323,43 +578,88 @@ export function stepSurvival(
     return { state, events };
   }
 
+  // Brief ~60ms tactile hitstop freeze on Timed Parry
+  if (state.hitstopTimer > 0) {
+    state.hitstopTimer = Math.max(0, state.hitstopTimer - dt);
+    return { state, events };
+  }
+
   const p = state.player;
   p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
   p.interactCooldown = Math.max(0, p.interactCooldown - dt);
 
+  // 0. Hotbar Slot Selection (1-6)
+  if (input.selectSlot !== null) {
+    const prevSlot = p.activeSlot;
+    p.activeSlot = input.selectSlot;
+    p.chargeTime = 0;
+    if (input.selectSlot === 6) {
+      activateQuickBuildSlot(state, input.cameraMode, input.tpsCamDist);
+    } else if (prevSlot === 6 && state.placementMode !== null) {
+      cancelPlacementMode(state);
+    }
+  }
+
   // 1. Day / Night Cycle Progression & Survival Record
   stepDayNightCycle(state, dt, events);
 
-  // 2. Player Movement, Stamina & Vertical Grounding
+  // 2. Instant Primary Actions FIRST (Blueprint placement, Slot 5 Heal, Slot 6 Quick-Build)
+  // If Slot 5 has nothing to heal or Slot 6 cannot build, fall through cleanly to melee combat!
+  let primaryConsumedByUtility = false;
+  if (state.placementMode && input.cancelBlueprint) {
+    cancelPlacementMode(state);
+  }
+  if (input.primaryAction) {
+    if (state.placementMode && state.blueprintPreview) {
+      placeActiveBlueprint(state, events);
+      primaryConsumedByUtility = true;
+    } else if (p.activeSlot === 5) {
+      primaryConsumedByUtility = consumeBestHealingItem(state, events);
+    } else if (p.activeSlot === 6) {
+      primaryConsumedByUtility = activateQuickBuildSlot(
+        state,
+        input.cameraMode,
+        input.tpsCamDist
+      );
+    }
+  }
+
+  // 3. Block / Timed Parry Stance & Heavy Attack Charge State Machine
+  updateCombatTimersAndStance(
+    state,
+    primaryConsumedByUtility ? false : input.primaryHeld,
+    primaryConsumedByUtility ? false : input.primaryReleased,
+    input.secondaryHeld,
+    dt,
+    events
+  );
+
+  // 4. Player Movement, Stamina (45% walk speed while Blocking) & Grounding
   stepPlayerMovement(state, input, dt, events);
 
-  // 3. Structures Burn Fuel & Warmth System
+  // 5. Structures Burn Fuel & Warmth System (Campfire, Shelter -60%, Fur Coat -45%, Lantern)
   stepWarmthAndCampfires(state, dt, events);
 
-  // 4. Quick-Action Keys: Torch (F), Eat Berry (Q), Blueprint Rotate/Cancel
+  // 6. Quick-Action Keys: Torch/Lantern (F), Best Heal (Q), Blueprint Rotate
   if (input.toggleTorch && p.hasTorch) {
     p.torchLit = !p.torchLit;
-    events.push({ type: "TOGGLE_TORCH", lit: p.torchLit });
+    events.push({
+      type: "TOGGLE_TORCH",
+      lit: p.torchLit,
+      isLantern: p.lightGear === "lantern",
+    });
   }
 
-  if (input.eatBerry && p.berries > 0 && p.hp < p.maxHp) {
-    p.berries -= 1;
-    const prevHp = p.hp;
-    p.hp = Math.min(p.maxHp, p.hp + BERRY_HEAL_AMOUNT);
-    events.push({ type: "EAT_BERRY", healed: Math.round(p.hp - prevHp) });
+  if (input.eatBerry) {
+    consumeBestHealingItem(state, events);
   }
 
-  if (state.placementMode) {
-    if (input.cancelBlueprint) {
-      cancelPlacementMode(state);
-    } else if (input.rotateBlueprintRad !== 0) {
-      state.blueprintYaw += input.rotateBlueprintRad;
-    }
+  if (state.placementMode && input.rotateBlueprintRad !== 0) {
+    state.blueprintYaw += input.rotateBlueprintRad;
   }
 
   const activePose = computeCameraPose(state, input.cameraMode, input.tpsCamDist);
 
-  // Update live blueprint preview & crosshair prompt for this frame's action checks
   state.blueprintPreview = computeBlueprintPreview(
     state,
     activePose,
@@ -368,50 +668,45 @@ export function stepSurvival(
   );
   state.crosshairPrompt = resolveCrosshairPrompt(state, activePose);
 
-  // 5. Primary Action (Place Blueprint OR Swing Stone-Wood Axe)
-  if (input.primaryAction) {
-    if (state.placementMode && state.blueprintPreview) {
-      placeActiveBlueprint(state, events);
-    } else if (p.swingTimer <= 0 && p.stamina >= STAMINA_SWING_COST * 0.5) {
-      p.swingTimer = p.swingDuration;
-      p.swingHitApplied = false;
-      p.stamina = Math.max(0, p.stamina - STAMINA_SWING_COST);
-      events.push({ type: "PLAYER_SWING" });
-    }
-  }
-
+  // 7. Melee Swing Hit Frame (Light / Heavy / Post-Parry Riposte across Axe, Pickaxe, Spear)
   if (p.swingTimer > 0) {
     const elapsedSwing = p.swingDuration - p.swingTimer;
-    if (!p.swingHitApplied && elapsedSwing >= AXE_HIT_TIME) {
+    const hitTime = p.swingIsHeavy ? AXE_HIT_TIME + 0.05 : AXE_HIT_TIME;
+    if (!p.swingHitApplied && elapsedSwing >= hitTime) {
       p.swingHitApplied = true;
-      resolveAxeStrike(state, activePose, events);
+      resolvePlayerMeleeStrike(state, activePose, events);
     }
     p.swingTimer = Math.max(0, p.swingTimer - dt);
   }
 
-  // 6. Interact Action (`E`: Refuel Campfire, Collect Rock, Harvest Berries, Pick Up Drop)
+  // 8. Interact Action (`E`: Refuel, Sleep at Shelter, Gather Fiber/Rock/Berry/Drop)
   if (input.interact) {
     resolveInteractAction(state, events);
   }
 
-  // 7-8. Falling Trees -> Wood Drops, Berry Bush Regrowth & Auto-Magnet Pickup
+  // 9. Falling Trees -> Wood Drops, Slow Resource Regrowth (> 12m camp) & Drop Auto-Magnet
   stepFallingTreesAndDrops(state, dt, events);
 
-  // 9. Update Night Forest Stalker AI
+  // 10. Update Night Forest Stalker & Snow Peak Frost Wolf AI + Spike Traps
   updateMonsters(state, dt, events);
 
-  // 9b. Re-sync blueprint & crosshair prompt after interact/pickup/build/combat so HUD never shows a stale item
-  const postPose = computeCameraPose(state, input.cameraMode, input.tpsCamDist);
-  state.blueprintPreview = computeBlueprintPreview(
-    state,
-    postPose,
-    input.cameraMode,
-    input.tpsCamDist
-  );
-  state.crosshairPrompt = resolveCrosshairPrompt(state, postPose);
+  // 10a. Summit Beacon 45s Defense Countdown -> Victory
+  stepBeaconDefense(state, dt, events);
 
-  // 10. Check Game Over
-  if (p.hp <= 0) {
+  // 10b. Re-sync blueprint & crosshair prompt after frame actions
+  if (state.phase === "PLAYING") {
+    const postPose = computeCameraPose(state, input.cameraMode, input.tpsCamDist);
+    state.blueprintPreview = computeBlueprintPreview(
+      state,
+      postPose,
+      input.cameraMode,
+      input.tpsCamDist
+    );
+    state.crosshairPrompt = resolveCrosshairPrompt(state, postPose);
+  }
+
+  // 11. Check Game Over (only if not just won!)
+  if (state.phase === "PLAYING" && p.hp <= 0) {
     const cause: "MONSTER" | "COLD" = p.warmth <= 0 ? "COLD" : "MONSTER";
     state.phase = "GAME_OVER";
     state.gameOverCause = cause;

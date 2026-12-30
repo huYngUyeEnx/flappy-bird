@@ -2,9 +2,11 @@ import {
   ArrowCounterClockwise,
   ArrowLeft,
   Backpack,
+  Broadcast,
   Camera,
   CursorClick,
   GearSix,
+  Infinity as InfinityIcon,
   Skull,
   Snowflake,
   Trophy,
@@ -25,6 +27,7 @@ export default function MistyRidge() {
     webglSupported,
     assetStatus,
     snapshot,
+    perfMetrics,
     settings,
     isPointerLocked,
     craftMenuOpen,
@@ -32,6 +35,7 @@ export default function MistyRidge() {
     toastBanner,
     startGame,
     restartGame,
+    continueEndless,
     resumePointerLock,
     openCraftMenu,
     closeCraftMenu,
@@ -97,6 +101,8 @@ export default function MistyRidge() {
             <HudOverlay
               snapshot={snapshot}
               cameraMode={settings.cameraMode}
+              perfMetrics={perfMetrics}
+              showPerfOverlay={settings.showPerfOverlay}
               toastBanner={toastBanner}
               onOpenCraft={openCraftMenu}
               onOpenSettings={openSettings}
@@ -107,7 +113,7 @@ export default function MistyRidge() {
           {showPauseResumeOverlay && (
             <div
               onClick={resumePointerLock}
-              className="fixed inset-0 z-30 flex cursor-pointer items-center justify-center bg-black/58 px-4 backdrop-blur-[3px]"
+              className="fixed inset-0 z-30 flex cursor-pointer items-center justify-center bg-black/60 px-4 backdrop-blur-[3px]"
             >
               <motion.div
                 initial={{ opacity: 0, scale: 0.96 }}
@@ -187,9 +193,95 @@ export default function MistyRidge() {
             </div>
           )}
 
+          {/* Summit Beacon Victory Screen (Choose Endless or Restart) */}
+          {snapshot.phase === "VICTORY" && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 px-4 backdrop-blur-md">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ duration: 0.28 }}
+                className="flex w-full max-w-md flex-col items-center rounded-2xl border border-cyan-400/40 bg-zinc-950 p-6 text-center shadow-2xl"
+              >
+                <div className="flex h-14 w-14 items-center justify-center rounded-full border border-cyan-300/50 bg-cyan-500/15 text-cyan-300 shadow-[0_0_28px_rgba(34,211,238,0.35)]">
+                  <Broadcast weight="duotone" className="h-7 w-7" />
+                </div>
+
+                <span className="mt-3 font-mono text-[11px] font-bold uppercase tracking-[0.26em] text-cyan-300">
+                  CỘT TÍN HIỆU ĐÃ THẮP SÁNG
+                </span>
+                <h2 className="mt-1 text-2xl font-black text-zinc-50">
+                  Chinh phục Đỉnh Sương Tuyết!
+                </h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                  Tia sáng từ Đỉnh Tuyết đã xuyên qua màn đêm chạm tới bầu trời
+                  Hà Nội. Bạn có thể tiếp tục sinh tồn vô tận hoặc bắt đầu hành
+                  trình mới.
+                </p>
+
+                <div className="mt-4 grid w-full grid-cols-3 gap-2">
+                  <div className="rounded-xl border border-zinc-800 bg-[#0d0e11] p-2.5">
+                    <div className="text-[10px] uppercase tracking-wider text-zinc-400">
+                      Sống sót
+                    </div>
+                    <div className="mt-0.5 font-mono text-lg font-black tabular-nums text-zinc-50">
+                      {snapshot.nightsSurvived} đêm
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-zinc-800 bg-[#0d0e11] p-2.5">
+                    <div className="text-[10px] uppercase tracking-wider text-zinc-400">
+                      Đã hạ gục
+                    </div>
+                    <div className="mt-0.5 font-mono text-lg font-black tabular-nums text-cyan-200">
+                      {snapshot.monstersSlain} quái
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-2.5">
+                    <div className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-wider text-amber-300">
+                      <Trophy weight="fill" className="h-3 w-3" />
+                      Kỷ lục
+                    </div>
+                    <div className="mt-0.5 font-mono text-lg font-black tabular-nums text-amber-200">
+                      {snapshot.bestNights} đêm
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-5 flex w-full flex-col gap-2.5 sm:flex-row">
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={continueEndless}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-cyan-300 py-2.5 text-sm font-bold text-zinc-950 transition hover:bg-cyan-200"
+                  >
+                    <InfinityIcon weight="bold" className="h-4 w-4" />
+                    Chơi tiếp (Endless)
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={restartGame}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 text-sm font-semibold text-zinc-100 transition hover:border-zinc-500 hover:bg-zinc-800"
+                  >
+                    <ArrowCounterClockwise weight="bold" className="h-4 w-4" />
+                    Chơi lại
+                  </button>
+                </div>
+
+                <Link
+                  to="/"
+                  onMouseDown={(e) => e.preventDefault()}
+                  className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-400 transition hover:text-zinc-100"
+                >
+                  <ArrowLeft weight="bold" className="h-3.5 w-3.5" />
+                  Về Portal
+                </Link>
+              </motion.div>
+            </div>
+          )}
+
           {/* Game Over Overlay */}
           {snapshot.phase === "GAME_OVER" && (
-            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/76 px-4 backdrop-blur-md">
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 px-4 backdrop-blur-md">
               <motion.div
                 initial={{ opacity: 0, scale: 0.94, y: 12 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}

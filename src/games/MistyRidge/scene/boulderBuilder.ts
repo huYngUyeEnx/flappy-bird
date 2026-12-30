@@ -352,7 +352,11 @@ function createBoulderMaterial(
         vec3 mossDeep = vec3(0.282, 0.545, 0.200); // #488B33
         vec3 mossSage = vec3(0.490, 0.651, 0.341); // #7da657
         vec3 mossPaint = mix(mossDeep, mossSage, smoothstep(0.28, 0.76, strata * 0.6 + flakeHigh * 0.4));
-        vec3 paint = mix(stone, mossPaint, moss * 0.92);
+        // Transition top moss smoothly into crisp alpine snow caps above Snow Peak snowline!
+        float snowAlt = smoothstep(6.0, 9.8, vWorldPos.y);
+        vec3 topCover = mix(mossPaint, vec3(0.91, 0.96, 1.0), snowAlt);
+        vec3 coldStone = mix(stone, vec3(0.44, 0.51, 0.59), snowAlt * 0.45);
+        vec3 paint = mix(coldStone, topCover, moss * mix(0.92, 0.97, snowAlt));
 
         float ndl = dot(n, uSunDir);
         float light = smoothstep(-0.14, 0.58, ndl) * mix(0.44, 1.0, shadow);

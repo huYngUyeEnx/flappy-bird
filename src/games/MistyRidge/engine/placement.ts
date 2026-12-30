@@ -1,17 +1,24 @@
 import {
+  BEACON_COLLISION_RADIUS,
   CAMPFIRE_INITIAL_FUEL,
   CAMPFIRE_MAX_FUEL,
   FENCE_MAX_HP,
+  FURNACE_MAX_HP,
   MAX_PLACEMENT_DISTANCE,
   MIN_PLACEMENT_DISTANCE,
   PLACEMENT_DISTANCE,
   RECIPES,
+  SHELTER_MAX_HP,
+  SPIKE_TRAP_MAX_HP,
+  STONE_WALL_MAX_HP,
+  WORKBENCH_MAX_HP,
   WORLD_RADIUS,
 } from "../constants";
 import type {
   BlueprintPreview,
   CameraMode,
   CraftRecipeId,
+  PlacementKind,
   PlayerState,
   StructureEntity,
   SurvivalEvent,
@@ -22,20 +29,43 @@ import {
   closestPointOnSegment2D,
   getFallingTreeFootprint,
 } from "./cameraMath";
+import {
+  consumeRecipeResources,
+  hasEnoughResources,
+  isRecipeAlreadyOwned,
+} from "./crafting";
 import { allocEntityId } from "./physics";
 import { getGroundHeight } from "./worldGen";
 
 // ============================================================================
-// Crafting & Blueprint Placement Validation
+// Crafting & Blueprint Placement Validation (7 Structure Types)
 // ============================================================================
 
 export function canAffordRecipe(
   player: PlayerState,
   recipeId: CraftRecipeId
 ): boolean {
-  const r = RECIPES[recipeId];
-  if (recipeId === "TORCH" && player.hasTorch) return false;
-  return player.wood >= r.woodCost && player.stone >= r.stoneCost;
+  if (isRecipeAlreadyOwned(player, recipeId)) return false;
+  return hasEnoughResources(player, RECIPES[recipeId].costs);
+}
+
+function getStructureMaxHp(kind: PlacementKind): number {
+  switch (kind) {
+    case "STONE_WALL":
+      return STONE_WALL_MAX_HP;
+    case "FURNACE":
+      return FURNACE_MAX_HP;
+    case "SHELTER":
+      return SHELTER_MAX_HP;
+    case "WORKBENCH":
+      return WORKBENCH_MAX_HP;
+    case "SPIKE_TRAP":
+      return SPIKE_TRAP_MAX_HP;
+    case "FENCE":
+      return FENCE_MAX_HP;
+    default:
+      return 100;
+  }
 }
 
 export function cancelPlacementMode(state: WorldState): void {
@@ -158,7 +188,7 @@ export function computeBlueprintPreview(
   let valid = true;
   let reason: string | null = null;
 
-  if (p.wood < recipe.woodCost || p.stone < recipe.stoneCost) {
+  if (!hasEnoughResources(p, recipe.costs)) {
     valid = false;
     reason = "Thiếu tài nguyên";
   } else if (Math.hypot(bx, bz) > WORLD_RADIUS - 3.5) {
@@ -167,10 +197,21 @@ export function computeBlueprintPreview(
   } else if (Math.hypot(bx - p.x, bz - p.z) < 1.55) {
     valid = false;
     reason = "Quá gần vị trí đứng";
+  } else if (
+    Math.hypot(bx - state.beacon.x, bz - state.beacon.z) <
+    BEACON_COLLISION_RADIUS + 1.4
+  ) {
+    valid = false;
+    reason = "Quá gần Cột Tín Hiệu";
   }
 
   if (valid) {
-    const minTreeClear = kind === "FENCE" ? 1.25 : 1.15;
+    const minTreeClear =
+      kind === "SHELTER"
+        ? 1.75
+        : kind === "FENCE" || kind === "STONE_WALL"
+          ? 1.25
+          : 1.15;
     for (let i = 0; i < state.trees.length; i++) {
       const t = state.trees[i];
       if (!t.alive) continue;
@@ -183,7 +224,7 @@ export function computeBlueprintPreview(
   }
 
   if (valid) {
-    const minFallClear = kind === "FENCE" ? 1.25 : 1.15;
+    const minFallClear = kind === "FENCE" || kind === "STONE_WALL" ? 1.25 : 1.15;
     for (let i = 0; i < state.fallingTrees.length; i++) {
       const fp = getFallingTreeFootprint(state.fallingTrees[i]);
       const seg = closestPointOnSegment2D(
@@ -204,10 +245,16 @@ export function computeBlueprintPreview(
   }
 
   if (valid) {
+    const isWall = kind === "FENCE" || kind === "STONE_WALL";
     for (let i = 0; i < state.structures.length; i++) {
       const s = state.structures[i];
+      const sIsWall = s.kind === "FENCE" || s.kind === "STONE_WALL";
       const minClear =
-        kind === "FENCE" && s.kind === "FENCE" ? 2.45 : 1.75;
+        isWall && sIsWall
+          ? 2.45
+          : kind === "SHELTER" || s.kind === "SHELTER"
+            ? 2.4
+            : 1.7;
       if (Math.hypot(bx - s.x, bz - s.z) < minClear) {
         valid = false;
         reason = "Chồng lên công trình khác";
@@ -236,21 +283,23 @@ export function placeActiveBlueprint(
 
   const p = state.player;
   const recipe = RECIPES[bp.kind];
-  if (!bp.valid || !canAffordRecipe(p, bp.kind)) return;
+  if (!bp.valid || !hasEnoughResources(p, recipe.costs)) return;
 
-  p.wood -= recipe.woodCost;
-  p.stone -= recipe.stoneCost;
+  consumeRecipeResources(p, recipe.costs);
+  const maxHp = getStructureMaxHp(bp.kind);
+  const isFuelBurner = bp.kind === "CAMPFIRE";
+  const prefix = bp.kind.toLowerCase();
   const newStruct: StructureEntity = {
-    id: allocEntityId(state, bp.kind === "CAMPFIRE" ? "fire" : "fence"),
+    id: allocEntityId(state, prefix),
     kind: bp.kind,
     x: bp.x,
     y: bp.y,
     z: bp.z,
     yaw: bp.yaw,
-    hp: bp.kind === "FENCE" ? FENCE_MAX_HP : 100,
-    maxHp: bp.kind === "FENCE" ? FENCE_MAX_HP : 100,
-    fuel: bp.kind === "CAMPFIRE" ? CAMPFIRE_INITIAL_FUEL : 0,
-    maxFuel: bp.kind === "CAMPFIRE" ? CAMPFIRE_MAX_FUEL : 0,
+    hp: maxHp,
+    maxHp,
+    fuel: isFuelBurner ? CAMPFIRE_INITIAL_FUEL : 0,
+    maxFuel: isFuelBurner ? CAMPFIRE_MAX_FUEL : 0,
   };
   state.structures.push(newStruct);
   events.push({
@@ -262,8 +311,10 @@ export function placeActiveBlueprint(
     z: bp.z,
   });
 
-  // Keep fence placement active if player still has wood to build a palisade wall quickly!
-  if (bp.kind === "CAMPFIRE" || !canAffordRecipe(p, bp.kind)) {
+  // Keep repeatable defense blueprints active while player still has resources
+  const repeatable =
+    bp.kind === "FENCE" || bp.kind === "STONE_WALL" || bp.kind === "SPIKE_TRAP";
+  if (!repeatable || !hasEnoughResources(p, recipe.costs)) {
     state.placementMode = null;
     state.blueprintPreview = null;
   }

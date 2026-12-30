@@ -11,11 +11,19 @@
  */
 import * as THREE from "three";
 import { createSeededRng } from "../engine/worldGen";
-import type { DropKind, PlacementKind } from "../types";
+import type { DropKind, PlacementKind, PlayerState } from "../types";
 import {
   type PainterlyEnvUniforms,
   createPainterlyEntityMaterial,
 } from "./shaders/painterly";
+import {
+  createDetailedAxeModel,
+  createExtendedBlueprintGhost,
+  createIronLanternModel,
+  createPickaxeModel,
+  createShieldModel,
+  createSpearModel,
+} from "./toolBuilders";
 
 export interface AssetManifestEntry {
   key: string;
@@ -276,7 +284,12 @@ export function createDropMesh(
   kind: DropKind,
   woodMat: THREE.Material,
   rockMat: THREE.Material,
-  berryMat: THREE.Material
+  berryMat: THREE.Material,
+  fiberMat: THREE.Material,
+  ironMat: THREE.Material,
+  hideMat: THREE.Material,
+  meatMat: THREE.Material,
+  frostCrystalMat?: THREE.Material
 ): THREE.Group {
   const g = new THREE.Group();
   if (kind === "WOOD") {
@@ -294,6 +307,41 @@ export function createDropMesh(
     st.position.y = 0.16;
     st.castShadow = true;
     g.add(st);
+  } else if (kind === "FIBER") {
+    const bundle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.12, 0.56, 6),
+      fiberMat
+    );
+    bundle.rotation.z = Math.PI / 2.2;
+    bundle.position.y = 0.12;
+    g.add(bundle);
+  } else if (kind === "IRON_ORE") {
+    const ore = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), ironMat);
+    ore.scale.set(1.18, 0.82, 1.02);
+    ore.position.y = 0.17;
+    ore.castShadow = true;
+    g.add(ore);
+  } else if (kind === "HIDE") {
+    const roll = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.12, 0.52, 7),
+      hideMat
+    );
+    roll.rotation.z = Math.PI / 2;
+    roll.position.y = 0.12;
+    g.add(roll);
+  } else if (kind === "RAW_MEAT") {
+    const cut = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), meatMat);
+    cut.scale.set(1.3, 0.62, 0.92);
+    cut.position.y = 0.12;
+    g.add(cut);
+  } else if (kind === "FROST_CRYSTAL") {
+    const shard = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.2, 0),
+      frostCrystalMat ?? ironMat
+    );
+    shard.scale.set(0.75, 1.45, 0.75);
+    shard.position.y = 0.22;
+    g.add(shard);
   } else {
     const br = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), berryMat);
     br.position.y = 0.14;
@@ -303,13 +351,12 @@ export function createDropMesh(
 }
 
 // ============================================================================
-// 2. Buildable Structures (Campfire with HDR Flame & non-shadow PointLight, Fence)
+// 2. Buildable Structures (Campfire with HDR Flame — Light driven by 4-Light Pool!)
 // ============================================================================
 
 export interface CampfireVisual {
   root: THREE.Group;
   flameGroup: THREE.Group;
-  light: THREE.PointLight;
 }
 
 export function createCampfireVisual(
@@ -387,13 +434,7 @@ export function createCampfireVisual(
   flameGroup.add(outerFlame, innerFlame);
   root.add(flameGroup);
 
-  // STRICT RULE: castShadow = false on every PointLight!
-  const light = new THREE.PointLight(0xff8a30, 14, 18, 1.55);
-  light.position.set(0, 1.15, 0);
-  light.castShadow = false;
-  root.add(light);
-
-  return { root, flameGroup, light };
+  return { root, flameGroup };
 }
 
 /** Wooden Palisade Fence segment: 3.1m wide along local X, forward +Z, pivot y = 0 */
@@ -438,6 +479,9 @@ export function createBlueprintGhost(kind: PlacementKind): {
   root: THREE.Group;
   material: THREE.MeshBasicMaterial;
 } {
+  if (kind !== "CAMPFIRE" && kind !== "FENCE") {
+    return createExtendedBlueprintGhost(kind);
+  }
   const material = new THREE.MeshBasicMaterial({
     color: 0x34d399,
     transparent: true,
@@ -468,6 +512,23 @@ function createCampfireGhostGroup(mat: THREE.Material): THREE.Group {
 // 3. Unified Stylized Painterly Survivor Rig (with Fresnel Rim + Torch Bounce)
 // ============================================================================
 
+export interface WeaponSlotsGroup {
+  stoneAxe: THREE.Group;
+  ironAxe: THREE.Group;
+  stonePickaxe: THREE.Group;
+  ironPickaxe: THREE.Group;
+  woodSpear: THREE.Group;
+}
+
+export interface OffhandGearGroup {
+  woodShield: THREE.Group;
+  ironShield: THREE.Group;
+  torchGroup: THREE.Group;
+  torchFlame: THREE.Mesh;
+  lanternGroup: THREE.Group;
+  lanternCore: THREE.Mesh;
+}
+
 export interface PlayerRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
@@ -478,53 +539,51 @@ export interface PlayerRig {
   rightLeg: THREE.Group;
   tpsRightArm: THREE.Group;
   tpsLeftArm: THREE.Group;
-  tpsTorchGroup: THREE.Group;
-  tpsTorchFlame: THREE.Mesh;
+  tpsWeapons: WeaponSlotsGroup;
+  tpsOffhand: OffhandGearGroup;
   fpsViewmodel: THREE.Group;
   fpsAxePivot: THREE.Group;
-  fpsTorchGroup: THREE.Group;
-  fpsTorchFlame: THREE.Mesh;
-  torchLight: THREE.PointLight;
+  fpsOffhandPivot: THREE.Group;
+  fpsWeapons: WeaponSlotsGroup;
+  fpsOffhand: OffhandGearGroup;
 }
 
-function createHatchetModel(env: PainterlyEnvUniforms): THREE.Group {
-  const axe = new THREE.Group();
-  const handleMat = createPainterlyEntityMaterial(env, {
-    colorHex: 0x7a5234,
-    rimColorHex: 0xffe5bd,
-    rimStrength: 0.24,
-  });
-  const forgedIronMat = createPainterlyEntityMaterial(env, {
-    colorHex: 0x47515e, // Forged dark slate-iron instead of washed bright white
-    rimColorHex: 0xcbd5e1,
-    rimStrength: 0.34,
-    rimPower: 2.6,
-  });
-  const wrapMat = createPainterlyEntityMaterial(env, {
-    colorHex: 0x3b2c23,
-    rimStrength: 0.18,
-  });
+function createWeaponSlots(
+  env: PainterlyEnvUniforms,
+  isFps: boolean
+): { pivot: THREE.Group; slots: WeaponSlotsGroup } {
+  const pivot = new THREE.Group();
+  const stoneAxe = createDetailedAxeModel(env, "stone");
+  const ironAxe = createDetailedAxeModel(env, "iron");
+  const stonePickaxe = createPickaxeModel(env, "stone");
+  const ironPickaxe = createPickaxeModel(env, "iron");
+  const woodSpear = createSpearModel(env);
 
-  const handle = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.022, 0.028, 0.56, 7),
-    handleMat
-  );
-  handle.position.y = 0.24;
-  const wrap = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.032, 0.032, 0.09, 7),
-    wrapMat
-  );
-  wrap.position.y = 0.46;
-  const blade = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.026, 0.092, 0.18, 5),
-    forgedIronMat
-  );
-  blade.rotation.x = Math.PI / 2;
-  blade.scale.set(0.42, 1.0, 0.76);
-  blade.position.set(0, 0.48, 0.085);
+  if (isFps) {
+    stoneAxe.rotation.set(0.18, Math.PI, 0.12);
+    ironAxe.rotation.set(0.18, Math.PI, 0.12);
+    stonePickaxe.rotation.set(0.18, Math.PI, 0.12);
+    ironPickaxe.rotation.set(0.18, Math.PI, 0.12);
+    woodSpear.rotation.set(-Math.PI * 0.36, 0, 0.08);
+    woodSpear.position.set(-0.04, -0.05, 0.14);
+  } else {
+    stoneAxe.rotation.set(Math.PI * 0.38, 0, 0.06);
+    ironAxe.rotation.set(Math.PI * 0.38, 0, 0.06);
+    stonePickaxe.rotation.set(Math.PI * 0.38, 0, 0.06);
+    ironPickaxe.rotation.set(Math.PI * 0.38, 0, 0.06);
+    woodSpear.rotation.set(Math.PI * 0.42, 0, 0.04);
+  }
 
-  axe.add(handle, wrap, blade);
-  return axe;
+  ironAxe.visible = false;
+  stonePickaxe.visible = false;
+  ironPickaxe.visible = false;
+  woodSpear.visible = false;
+
+  pivot.add(stoneAxe, ironAxe, stonePickaxe, ironPickaxe, woodSpear);
+  return {
+    pivot,
+    slots: { stoneAxe, ironAxe, stonePickaxe, ironPickaxe, woodSpear },
+  };
 }
 
 function createHandheldTorchModel(
@@ -735,7 +794,7 @@ export function createPlayerRig(env: PainterlyEnvUniforms): PlayerRig {
   headGroup.add(cranium, hoodCap);
   proceduralBody.add(headGroup);
 
-  // TPS Right Arm + Hatchet
+  // TPS Right Arm + Swappable Weapons (Axe, Pickaxe, Spear)
   const tpsRightArm = new THREE.Group();
   tpsRightArm.position.set(-0.265, 1.34, 0);
   const rUpper = new THREE.Mesh(
@@ -756,13 +815,12 @@ export function createPlayerRig(env: PainterlyEnvUniforms): PlayerRig {
     bootMat
   );
   rHand.position.set(0, -0.47, 0.1);
-  const tpsAxe = createHatchetModel(env);
-  tpsAxe.position.set(0, -0.47, 0.12);
-  tpsAxe.rotation.set(Math.PI * 0.38, 0, 0.06);
-  tpsRightArm.add(rUpper, rForearm, rHand, tpsAxe);
+  const tpsWeap = createWeaponSlots(env, false);
+  tpsWeap.pivot.position.set(0, -0.47, 0.12);
+  tpsRightArm.add(rUpper, rForearm, rHand, tpsWeap.pivot);
   proceduralBody.add(tpsRightArm);
 
-  // TPS Left Arm + Torch
+  // TPS Left Arm + Swappable Offhand (Torch, Iron Lantern, Wood/Iron Shield)
   const tpsLeftArm = new THREE.Group();
   tpsLeftArm.position.set(0.265, 1.34, 0);
   const lUpper = new THREE.Mesh(
@@ -783,29 +841,70 @@ export function createPlayerRig(env: PainterlyEnvUniforms): PlayerRig {
     bootMat
   );
   lHand.position.set(0, -0.47, 0.1);
+
   const tpsTorch = createHandheldTorchModel(env);
   tpsTorch.group.position.set(0.02, -0.44, 0.17);
   tpsTorch.group.rotation.set(0.32, 0, -0.06);
-  tpsLeftArm.add(lUpper, lForearm, lHand, tpsTorch.group);
+
+  const tpsLantern = createIronLanternModel(env);
+  tpsLantern.group.position.set(0.02, -0.68, 0.18);
+  tpsLantern.group.visible = false;
+
+  const tpsWoodShield = createShieldModel(env, "wood");
+  tpsWoodShield.position.set(0.08, -0.38, 0.16);
+  tpsWoodShield.rotation.y = 0.25;
+  tpsWoodShield.visible = false;
+
+  const tpsIronShield = createShieldModel(env, "iron");
+  tpsIronShield.position.set(0.08, -0.38, 0.16);
+  tpsIronShield.rotation.y = 0.25;
+  tpsIronShield.visible = false;
+
+  tpsLeftArm.add(
+    lUpper,
+    lForearm,
+    lHand,
+    tpsTorch.group,
+    tpsLantern.group,
+    tpsWoodShield,
+    tpsIronShield
+  );
   proceduralBody.add(tpsLeftArm);
 
-  // FPS Viewmodel (attached directly to camera)
+  // FPS Viewmodel (attached directly to camera — zero light allocation; uses 4-light pool!)
   const fpsViewmodel = new THREE.Group();
-  const fpsAxePivot = new THREE.Group();
+  const fpsWeap = createWeaponSlots(env, true);
+  const fpsAxePivot = fpsWeap.pivot;
   fpsAxePivot.position.set(0.36, -0.34, -0.58);
-  const fpsAxe = createHatchetModel(env);
-  fpsAxe.rotation.set(0.18, Math.PI, 0.12);
-  fpsAxePivot.add(fpsAxe);
   fpsViewmodel.add(fpsAxePivot);
 
-  const fpsTorch = createHandheldTorchModel(env);
-  fpsTorch.group.position.set(-0.36, -0.36, -0.56);
-  fpsTorch.group.rotation.set(0.16, 0, -0.1);
-  fpsViewmodel.add(fpsTorch.group);
+  const fpsOffhandPivot = new THREE.Group();
+  fpsOffhandPivot.position.set(-0.36, -0.36, -0.56);
 
-  // STRICT RULE: castShadow = false on Handheld Torch PointLight!
-  const torchLight = new THREE.PointLight(0xff9b42, 0, 14, 1.6);
-  torchLight.castShadow = false;
+  const fpsTorch = createHandheldTorchModel(env);
+  fpsTorch.group.rotation.set(0.16, 0, -0.1);
+
+  const fpsLantern = createIronLanternModel(env);
+  fpsLantern.group.position.set(0, -0.06, 0);
+  fpsLantern.group.visible = false;
+
+  const fpsWoodShield = createShieldModel(env, "wood");
+  fpsWoodShield.position.set(0.04, 0.08, 0.06);
+  fpsWoodShield.rotation.set(0.08, 0.42, -0.05);
+  fpsWoodShield.visible = false;
+
+  const fpsIronShield = createShieldModel(env, "iron");
+  fpsIronShield.position.set(0.04, 0.08, 0.06);
+  fpsIronShield.rotation.set(0.08, 0.42, -0.05);
+  fpsIronShield.visible = false;
+
+  fpsOffhandPivot.add(
+    fpsTorch.group,
+    fpsLantern.group,
+    fpsWoodShield,
+    fpsIronShield
+  );
+  fpsViewmodel.add(fpsOffhandPivot);
 
   return {
     root,
@@ -817,19 +916,75 @@ export function createPlayerRig(env: PainterlyEnvUniforms): PlayerRig {
     rightLeg,
     tpsRightArm,
     tpsLeftArm,
-    tpsTorchGroup: tpsTorch.group,
-    tpsTorchFlame: tpsTorch.flame,
+    tpsWeapons: tpsWeap.slots,
+    tpsOffhand: {
+      woodShield: tpsWoodShield,
+      ironShield: tpsIronShield,
+      torchGroup: tpsTorch.group,
+      torchFlame: tpsTorch.flame,
+      lanternGroup: tpsLantern.group,
+      lanternCore: tpsLantern.coreMesh,
+    },
     fpsViewmodel,
     fpsAxePivot,
-    fpsTorchGroup: fpsTorch.group,
-    fpsTorchFlame: fpsTorch.flame,
-    torchLight,
+    fpsOffhandPivot,
+    fpsWeapons: fpsWeap.slots,
+    fpsOffhand: {
+      woodShield: fpsWoodShield,
+      ironShield: fpsIronShield,
+      torchGroup: fpsTorch.group,
+      torchFlame: fpsTorch.flame,
+      lanternGroup: fpsLantern.group,
+      lanternCore: fpsLantern.coreMesh,
+    },
   };
 }
 
+export function syncPlayerRigGear(
+  rig: PlayerRig,
+  p: PlayerState,
+  torchFlicker: number
+): void {
+  const showPick = p.activeSlot === 2 && p.pickaxeTier !== "none";
+  const showSpear = p.activeSlot === 3 && p.spearTier !== "none";
+  const showAxe = !showPick && !showSpear;
+
+  const syncWeapons = (w: WeaponSlotsGroup) => {
+    w.stoneAxe.visible = showAxe && p.axeTier === "stone";
+    w.ironAxe.visible = showAxe && p.axeTier === "iron";
+    w.stonePickaxe.visible = showPick && p.pickaxeTier === "stone";
+    w.ironPickaxe.visible = showPick && p.pickaxeTier === "iron";
+    w.woodSpear.visible = showSpear;
+  };
+  syncWeapons(rig.fpsWeapons);
+  syncWeapons(rig.tpsWeapons);
+
+  const hasShield = p.shieldTier !== "none";
+  const showShieldNow = hasShield && (p.isBlocking || !p.torchLit || p.activeSlot === 4);
+  const showLantern = p.lightGear === "lantern" && !showShieldNow;
+  const showTorch = p.lightGear === "torch" && !showShieldNow;
+
+  const syncOffhand = (o: OffhandGearGroup) => {
+    o.woodShield.visible = showShieldNow && p.shieldTier === "wood";
+    o.ironShield.visible = showShieldNow && p.shieldTier === "iron";
+    o.torchGroup.visible = showTorch;
+    o.torchFlame.visible = showTorch && p.torchLit;
+    o.lanternGroup.visible = showLantern;
+    o.lanternCore.visible = showLantern && p.torchLit;
+    if (o.torchFlame.visible) o.torchFlame.scale.setScalar(torchFlicker);
+    if (o.lanternCore.visible) {
+      o.lanternCore.scale.setScalar(0.94 + (torchFlicker - 0.88) * 0.45);
+    }
+  };
+  syncOffhand(rig.fpsOffhand);
+  syncOffhand(rig.tpsOffhand);
+}
+
 // ============================================================================
-// 4. Nocturnal Forest Stalker Monster Rig (Painterly Rim + HDR Glowing Eyes)
+// 4. Nocturnal Forest Stalker Monster Rig (Telegraph WINDUP + STAGGERED Visuals)
 // ============================================================================
+
+export type MonsterVisualMode = "NONE" | "WINDUP" | "STAGGERED" | "HIT";
 
 export interface MonsterRig {
   root: THREE.Group;
@@ -838,7 +993,7 @@ export interface MonsterRig {
   rightArm: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
-  setHitFlash: (flashing: boolean) => void;
+  setVisualMode: (mode: MonsterVisualMode) => void;
 }
 
 export function createMonsterRig(
@@ -853,14 +1008,37 @@ export function createMonsterRig(
     rimPower: 2.3,
   });
 
-  const setHitFlash = (flashing: boolean) => {
+  // HDR emissive eyes (amber normally -> fiery orange-red during WINDUP telegraph!)
+  const eyeMat = new THREE.MeshStandardMaterial({
+    color: 0xffd275,
+    emissive: new THREE.Color(0xffbe42),
+    emissiveIntensity: 2.45,
+    roughness: 0.25,
+  });
+
+  const setVisualMode = (mode: MonsterVisualMode) => {
     const uEm = bodyMat.uniforms.uEmissive.value as THREE.Color;
-    if (flashing) {
+    if (mode === "HIT") {
       uEm.setHex(0xffffff);
       bodyMat.uniforms.uEmissiveIntensity.value = 0.85;
+      eyeMat.emissive.setHex(0xffbe42);
+      eyeMat.emissiveIntensity = 2.45;
+    } else if (mode === "WINDUP") {
+      // Unmistakable orange-red glow telegraphing imminent attack for Timed Parry!
+      uEm.setHex(0xff4a18);
+      bodyMat.uniforms.uEmissiveIntensity.value = 0.95;
+      eyeMat.emissive.setHex(0xff3812);
+      eyeMat.emissiveIntensity = 4.2;
+    } else if (mode === "STAGGERED") {
+      uEm.setHex(0xffdf66);
+      bodyMat.uniforms.uEmissiveIntensity.value = 0.5;
+      eyeMat.emissive.setHex(0x9be7ff);
+      eyeMat.emissiveIntensity = 1.6;
     } else {
       uEm.setHex(0x000000);
       bodyMat.uniforms.uEmissiveIntensity.value = 0;
+      eyeMat.emissive.setHex(0xffbe42);
+      eyeMat.emissiveIntensity = 2.45;
     }
   };
 
@@ -875,17 +1053,9 @@ export function createMonsterRig(
       rightArm: dummy,
       leftLeg: dummy,
       rightLeg: dummy,
-      setHitFlash,
+      setVisualMode,
     };
   }
-
-  // HDR emissive pale-amber eyes (bloom subtly in dark cobalt night)
-  const eyeMat = new THREE.MeshStandardMaterial({
-    color: 0xffd275,
-    emissive: new THREE.Color(0xffbe42),
-    emissiveIntensity: 2.45,
-    roughness: 0.25,
-  });
 
   const buildLeg = (xOff: number) => {
     const leg = new THREE.Group();
@@ -963,6 +1133,6 @@ export function createMonsterRig(
     rightArm,
     leftLeg,
     rightLeg,
-    setHitFlash,
+    setVisualMode,
   };
 }

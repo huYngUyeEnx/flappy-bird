@@ -466,11 +466,15 @@ function createArchetypeTrunkGeometry(spec: TrunkBuildSpec): THREE.BufferGeometr
   const mossHeights: number[] = [];
 
   const ringPoints: THREE.Vector3[][] = [];
+  const ringNormals: THREE.Vector3[][] = [];
+  const ringCenters: THREE.Vector3[] = [];
   for (let r = 0; r <= spec.rings; r++) {
     const t = r / spec.rings;
     const y = t * spec.height;
     const bendX = Math.sin(t * 2.35) * spec.bendAmpX * t;
     const bendZ = Math.cos(t * 1.9 - 0.5) * spec.bendAmpZ * t;
+    ringCenters.push(new THREE.Vector3(bendX, y, bendZ));
+
     const taperedR =
       spec.topRadius +
       (spec.baseRadius - spec.topRadius) * Math.pow(1 - t, 0.88);
@@ -497,33 +501,47 @@ function createArchetypeTrunkGeometry(spec: TrunkBuildSpec): THREE.BufferGeometr
     ringPoints.push(pts);
   }
 
-  const ab = new THREE.Vector3();
-  const ac = new THREE.Vector3();
-  const triN = new THREE.Vector3();
+  // Compute smooth analytical vertex normals around curved trunk & flared buttress roots
+  // (eliminates faceted triangle creases on oak_wide & ancient_giant flared bases!)
+  const tangTheta = new THREE.Vector3();
+  const tangY = new THREE.Vector3();
+  for (let r = 0; r <= spec.rings; r++) {
+    const rPrev = Math.max(0, r - 1);
+    const rNext = Math.min(spec.rings, r + 1);
+    const nRow: THREE.Vector3[] = [];
+    for (let s = 0; s < spec.radialSegs; s++) {
+      const sPrev = (s - 1 + spec.radialSegs) % spec.radialSegs;
+      const sNext = (s + 1) % spec.radialSegs;
+      tangTheta.subVectors(ringPoints[r][sNext], ringPoints[r][sPrev]);
+      tangY.subVectors(ringPoints[rNext][s], ringPoints[rPrev][s]);
+      const smoothN = new THREE.Vector3().crossVectors(tangY, tangTheta);
+      if (smoothN.lengthSq() < 0.00001) {
+        smoothN.subVectors(ringPoints[r][s], ringCenters[r]);
+      }
+      smoothN.normalize();
+      // Gently blend with radial outward vector near flared roots for creamy painterly shading
+      const radialOut = new THREE.Vector3()
+        .subVectors(ringPoints[r][s], ringCenters[r])
+        .normalize();
+      smoothN.lerp(radialOut, 0.35).normalize();
+      nRow.push(smoothN);
+    }
+    ringNormals.push(nRow);
+  }
 
-  const pushTri = (
+  const pushTriSmooth = (
     a: THREE.Vector3,
     b: THREE.Vector3,
     c: THREE.Vector3,
+    na: THREE.Vector3,
+    nb: THREE.Vector3,
+    nc: THREE.Vector3,
     ua: [number, number],
     ub: [number, number],
     uc: [number, number]
   ) => {
-    ab.subVectors(b, a);
-    ac.subVectors(c, a);
-    triN.crossVectors(ab, ac).normalize();
     positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-    normals.push(
-      triN.x,
-      triN.y,
-      triN.z,
-      triN.x,
-      triN.y,
-      triN.z,
-      triN.x,
-      triN.y,
-      triN.z
-    );
+    normals.push(na.x, na.y, na.z, nb.x, nb.y, nb.z, nc.x, nc.y, nc.z);
     uvs.push(ua[0], ua[1], ub[0], ub[1], uc[0], uc[1]);
     barkTones.push(spec.barkTone, spec.barkTone, spec.barkTone);
     mossHeights.push(spec.mossHeight, spec.mossHeight, spec.mossHeight);
@@ -536,12 +554,28 @@ function createArchetypeTrunkGeometry(spec: TrunkBuildSpec): THREE.BufferGeometr
       const sn = (s + 1) % spec.radialSegs;
       const u0 = s / spec.radialSegs;
       const u1 = (s + 1) / spec.radialSegs;
-      const p00 = ringPoints[r][s];
-      const p10 = ringPoints[r][sn];
-      const p01 = ringPoints[r + 1][s];
-      const p11 = ringPoints[r + 1][sn];
-      pushTri(p00, p01, p11, [u0, t0], [u0, t1], [u1, t1]);
-      pushTri(p00, p11, p10, [u0, t0], [u1, t1], [u1, t0]);
+      pushTriSmooth(
+        ringPoints[r][s],
+        ringPoints[r + 1][s],
+        ringPoints[r + 1][sn],
+        ringNormals[r][s],
+        ringNormals[r + 1][s],
+        ringNormals[r + 1][sn],
+        [u0, t0],
+        [u0, t1],
+        [u1, t1]
+      );
+      pushTriSmooth(
+        ringPoints[r][s],
+        ringPoints[r + 1][sn],
+        ringPoints[r][sn],
+        ringNormals[r][s],
+        ringNormals[r + 1][sn],
+        ringNormals[r][sn],
+        [u0, t0],
+        [u1, t1],
+        [u1, t0]
+      );
     }
   }
 
@@ -581,7 +615,6 @@ function createArchetypeTrunkGeometry(spec: TrunkBuildSpec): THREE.BufferGeometr
     "aMossHeight",
     new THREE.Float32BufferAttribute(mossHeights, 1)
   );
-  geo.computeVertexNormals();
   return geo;
 }
 
@@ -943,6 +976,10 @@ export function createRosetteFoliageMaterial(
         vec3 innerCool = mix(vec3(0.76, 0.88, 0.92), vec3(1.0), smoothstep(0.68, 0.95, vCardShade));
         vec3 paint = tex.rgb * vTint * vCardShade * innerCool;
 
+        // Alpine Snow Dusting on upper-facing canopy cards at Snow Peak elevation (shared InstancedMesh!)
+        float snowDust = smoothstep(6.5, 11.8, vWorldPos.y) * smoothstep(0.16, 0.74, n.y);
+        paint = mix(paint, vec3(0.90, 0.95, 1.0), snowDust * 0.78);
+
         // Smooth radial canopy lighting so rosette cards shade like one cohesive painted crown
         float ndl = dot(n, uSunDir);
         float light = smoothstep(-0.24, 0.56, ndl) * mix(0.44, 1.0, shadow);
@@ -1029,10 +1066,22 @@ export function computeTreeInstanceColor(
   kind: TreeKind,
   seedOffset: number,
   worldSeed: number,
-  out: THREE.Color
+  out: THREE.Color,
+  worldY = 0
 ): THREE.Color {
   const rng = createSeededRng((worldSeed ^ 0x50494e45) + seedOffset * 1973);
   const roll = rng();
+
+  if (worldY >= 6.0) {
+    // High-altitude alpine spruce & frost-dusted conifers (via setColorAt on shared InstancedMesh!)
+    const frostT = Math.min(1, (worldY - 6.0) / 8.5);
+    out.setRGB(
+      0.74 + frostT * 0.2 + rng() * 0.08,
+      0.92 + frostT * 0.1 + rng() * 0.08,
+      1.04 + frostT * 0.14 + rng() * 0.08
+    );
+    return out;
+  }
 
   if (kind === "sapling_short") {
     // Fresh bright sunlit spring-lime & lively meadow green

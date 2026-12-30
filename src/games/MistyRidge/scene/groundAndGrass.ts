@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import {
   GRAPHICS_PRESETS,
+  SNOW_LINE_Y,
   TERRAIN_SIZE,
   WORLD_RADIUS,
 } from "../constants";
@@ -23,9 +24,7 @@ export interface GroundAndGrassSystem {
 }
 
 const BLADES_PER_CLUMP = 24;
-const GRASS_FIELD_SPAN = 40; // Tighter 40m x 40m wrap field for denser connected grass sweeps
-const GRASS_FADE_START = 14.5;
-const GRASS_FADE_END = 19.5;
+const GRASS_FIELD_SPAN = 52; // Covers full 22..26m distance culling ring cleanly without pop-in
 
 interface GrassClumpSeed {
   baseX: number;
@@ -252,8 +251,8 @@ export function createGroundAndGrassSystem(
   const group = new THREE.Group();
   let currentQuality: GraphicsQuality = initialQuality;
 
-  // 1. Painterly Segmented Lawn + Earth Terrain Mesh
-  const terrainGeo = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, 108, 108);
+  // 1. Single Unified Painterly Heightmap Terrain Mesh (Meadow -> Alpine Snow Peak!)
+  const terrainGeo = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, 128, 128);
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.getAttribute("position");
   for (let i = 0; i < posAttr.count; i++) {
@@ -340,6 +339,14 @@ export function createGroundAndGrassSystem(
         vec3 paint = mix(grass, earthWarm, smoothstep(0.20, 0.60, soil));
         paint = mix(paint, cliffSlate, clamp(steepness * 0.85 + cliffEdge * 0.9, 0.0, 1.0));
 
+        // Smooth single-heightmap Alpine Snow Peak transition via worldPos.y + normal.y + noise!
+        float snowLine = vWorldPos.y + (broad - 0.5) * 2.8 + (n.y - 0.72) * 3.8;
+        float snowMask = smoothstep(6.2, 10.6, snowLine);
+        vec3 snowFresh = mix(vec3(0.84, 0.91, 0.97), vec3(0.95, 0.97, 1.0), smoothstep(0.3, 0.78, streak * 0.55 + micro * 0.45));
+        vec3 snowScouredRock = vec3(0.45, 0.53, 0.62);
+        vec3 alpineCol = mix(snowFresh, snowScouredRock, smoothstep(0.84, 0.56, n.y) * 0.75);
+        paint = mix(paint, alpineCol, snowMask);
+
         // Sunlit painterly lighting + soft cool-teal shadow map (richer contrast, NEVER black!)
         float ndl = dot(n, uSunDir);
         float light = smoothstep(-0.10, 0.58, ndl) * mix(0.24, 1.0, shadow);
@@ -358,8 +365,8 @@ export function createGroundAndGrassSystem(
   terrainMesh.receiveShadow = true;
   group.add(terrainMesh);
 
-  // 2. Luminous Misty Valley Water Floor far beneath the cliff rim
-  const waterGeo = new THREE.PlaneGeometry(460, 460);
+  // 2. Luminous Misty Valley Water Floor far beneath the expanded cliff rim
+  const waterGeo = new THREE.PlaneGeometry(720, 720);
   waterGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.ShaderMaterial({
     uniforms: bindPainterlyUniforms(env, {}, false),
@@ -462,6 +469,13 @@ export function createGroundAndGrassSystem(
   bladeGeo.setAttribute("aInstParam", instParamAttr);
 
   const uPlayerPos = { value: new THREE.Vector3(0, 0, 0) };
+  const uGrassFadeStart = {
+    value: GRAPHICS_PRESETS[initialQuality].grassFadeStart,
+  };
+  const uGrassFadeEnd = {
+    value: GRAPHICS_PRESETS[initialQuality].grassFadeEnd,
+  };
+
   const grassMat = new THREE.ShaderMaterial({
     lights: true,
     side: THREE.DoubleSide,
@@ -469,6 +483,8 @@ export function createGroundAndGrassSystem(
       env,
       {
         uPlayerPos,
+        uGrassFadeStart,
+        uGrassFadeEnd,
       },
       true
     ),
@@ -482,6 +498,8 @@ export function createGroundAndGrassSystem(
       attribute vec4 aInstParam;
 
       uniform vec3 uPlayerPos;
+      uniform float uGrassFadeStart;
+      uniform float uGrassFadeEnd;
 
       varying vec3 vWorldPos;
       varying float vT;
@@ -494,11 +512,12 @@ export function createGroundAndGrassSystem(
         float lean = aInstParam.z;
         float shadeVar = aInstParam.w;
 
-        // Smooth distance taper so grass blades shrink seamlessly at outer ring (0 pop-in!)
+        // Smooth distance taper per quality preset (20m Low / 22m Med / 24m High) + suppress on snow slopes
         float distToPlayer = length(aInstPos.xz - uPlayerPos.xz);
-        float distFade = smoothstep(${GRASS_FADE_END.toFixed(1)}, ${GRASS_FADE_START.toFixed(1)}, distToPlayer);
+        float distFade = smoothstep(uGrassFadeEnd, uGrassFadeStart, distToPlayer);
+        float snowFade = smoothstep(7.2, 5.4, aInstPos.y);
         // Suppressed clumps sit below y = -500
-        float aliveMask = step(-100.0, aInstPos.y) * distFade;
+        float aliveMask = step(-100.0, aInstPos.y) * distFade * snowFade;
 
         float t = aBladeT;
         float c = cos(yaw);
@@ -783,14 +802,17 @@ export function createGroundAndGrassSystem(
   const fernMesh = new THREE.InstancedMesh(fernGeo, fernMat, maxFerns);
   fernMesh.castShadow = false;
   fernMesh.receiveShadow = true;
+  fernMesh.frustumCulled = false;
 
   const flowerMesh = new THREE.InstancedMesh(flowerGeo, flowerMat, maxFlowers);
   flowerMesh.castShadow = false;
   flowerMesh.receiveShadow = true;
+  flowerMesh.frustumCulled = false;
 
   const mushroomMesh = new THREE.InstancedMesh(mushroomGeo, mushroomMat, maxMushrooms);
   mushroomMesh.castShadow = false;
   mushroomMesh.receiveShadow = true;
+  mushroomMesh.frustumCulled = false;
 
   group.add(fernMesh, flowerMesh, mushroomMesh);
 
@@ -813,7 +835,9 @@ export function createGroundAndGrassSystem(
         const fx = t.x + Math.cos(ang) * dist;
         const fz = t.z + Math.sin(ang) * dist;
         if (Math.hypot(fx, fz) > WORLD_RADIUS - 3) continue;
-        dummy.position.set(fx, getGroundHeight(fx, fz), fz);
+        const fy = getGroundHeight(fx, fz);
+        if (fy >= SNOW_LINE_Y - 1.0) continue;
+        dummy.position.set(fx, fy, fz);
         dummy.rotation.set(0, rng() * Math.PI * 2, 0);
         dummy.scale.setScalar(0.75 + rng() * 0.65);
         dummy.updateMatrix();
@@ -834,7 +858,9 @@ export function createGroundAndGrassSystem(
       const rad = 3.2 + Math.sqrt(rng()) * (WORLD_RADIUS - 7);
       const fx = Math.cos(ang) * rad;
       const fz = Math.sin(ang) * rad;
-      dummy.position.set(fx, getGroundHeight(fx, fz), fz);
+      const fy = getGroundHeight(fx, fz);
+      if (fy >= SNOW_LINE_Y - 1.2) continue;
+      dummy.position.set(fx, fy, fz);
       dummy.rotation.set(0, rng() * Math.PI * 2, 0);
       dummy.scale.setScalar(0.75 + rng() * 0.55);
       dummy.updateMatrix();
@@ -900,14 +926,28 @@ export function createGroundAndGrassSystem(
     if (rCenter > WORLD_RADIUS - 3.2) return true;
     // Clear small dirt hearth patch at spawn center
     if (rCenter < 1.9) return true;
+    // Hide 3D grass above alpine snowline & around Summit Beacon
+    if (getGroundHeight(x, z) >= SNOW_LINE_Y - 1.0) return true;
+    if (Math.hypot(x - world.beacon.x, z - world.beacon.z) < 2.8) return true;
     for (let i = 0; i < world.structures.length; i++) {
       const s = world.structures[i];
-      const clearR = s.kind === "CAMPFIRE" ? 2.15 : 1.05;
+      const clearR =
+        s.kind === "CAMPFIRE" || s.kind === "SHELTER"
+          ? 2.15
+          : s.kind === "WORKBENCH" || s.kind === "FURNACE"
+            ? 1.55
+            : 1.05;
       if (Math.hypot(x - s.x, z - s.z) < clearR) return true;
     }
     for (let i = 0; i < world.rocks.length; i++) {
       const rk = world.rocks[i];
       if (!rk.collected && Math.hypot(x - rk.x, z - rk.z) < 0.92 * rk.scale) {
+        return true;
+      }
+    }
+    for (let i = 0; i < world.ironVeins.length; i++) {
+      const iv = world.ironVeins[i];
+      if (!iv.depleted && Math.hypot(x - iv.x, z - iv.z) < 1.15 * iv.scale) {
         return true;
       }
     }
@@ -980,6 +1020,9 @@ export function createGroundAndGrassSystem(
     group,
     setQuality: (quality: GraphicsQuality, world: WorldState) => {
       currentQuality = quality;
+      const preset = GRAPHICS_PRESETS[quality];
+      uGrassFadeStart.value = preset.grassFadeStart;
+      uGrassFadeEnd.value = preset.grassFadeEnd;
       populateFlora(world);
       syncGrassField(world, true);
     },

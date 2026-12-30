@@ -136,24 +136,24 @@ export default function TitleOverlay({
             <div className="text-zinc-300/90">Di chuyển / Chạy nhanh</div>
           </div>
           <div>
-            <span className="font-mono font-bold text-zinc-50">Chuột trái</span>
-            <div className="text-zinc-300/90">Chặt thông / Đánh / Đặt</div>
+            <span className="font-mono font-bold text-zinc-50">Chuột trái (Giữ)</span>
+            <div className="text-zinc-300/90">Chặt / Đánh mạnh (0.35s)</div>
           </div>
           <div>
-            <span className="font-mono font-bold text-amber-200">B / Tab</span>
-            <div className="text-zinc-300/90">Menu Chế tạo &amp; Xây dựng</div>
+            <span className="font-mono font-bold text-sky-300">Chuột phải</span>
+            <div className="text-zinc-300/90">Đỡ đòn · Parry chuẩn (0.22s)</div>
+          </div>
+          <div>
+            <span className="font-mono font-bold text-amber-200">B / Tab · 1–6</span>
+            <div className="text-zinc-300/90">Chế tạo 3 tầng / Đổi Hotbar</div>
           </div>
           <div>
             <span className="font-mono font-bold text-zinc-50">E · Q · F</span>
-            <div className="text-zinc-300/90">Nhặt-Nạp gỗ / Ăn quả / Đuốc</div>
+            <div className="text-zinc-300/90">Nhặt-Ngủ / Hồi máu / Đèn</div>
           </div>
           <div>
-            <span className="font-mono font-bold text-zinc-50">R / Cuộn chuột</span>
-            <div className="text-zinc-300/90">Xoay Blueprint hàng rào</div>
-          </div>
-          <div>
-            <span className="font-mono font-bold text-emerald-300">V</span>
-            <div className="text-zinc-300/90">Đổi nhanh FPS / TPS</div>
+            <span className="font-mono font-bold text-emerald-300">V · R</span>
+            <div className="text-zinc-300/90">Đổi FPS-TPS / Xoay Blueprint</div>
           </div>
         </div>
       </motion.div>

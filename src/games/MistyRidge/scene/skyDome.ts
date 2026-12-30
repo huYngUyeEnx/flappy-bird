@@ -23,8 +23,8 @@ export interface PainterlySkySystem {
 export function createPainterlySky(
   env: PainterlyEnvUniforms
 ): PainterlySkySystem {
-  // 1. Sky Dome Sphere (follows camera seamlessly, never writes depth; radius 330 covers distant skyline from south cliff)
-  const domeGeo = new THREE.SphereGeometry(330, 36, 22);
+  // 1. Sky Dome Sphere (follows camera seamlessly, never writes depth; radius 450 covers expanded 108m map & Hanoi skyline)
+  const domeGeo = new THREE.SphereGeometry(450, 36, 22);
   const domeMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -117,8 +117,8 @@ export function createPainterlySky(
   dome.frustumCulled = false;
   dome.renderOrder = -10;
 
-  // 2. Distant Layered Misty Highland Ridge Silhouette Ring (behind Hanoi skyline at r = 248..260)
-  const ridgeGeo = new THREE.CylinderGeometry(248, 260, 56, 72, 1, true);
+  // 2. Distant Layered Misty Highland Ridge Silhouette Ring (behind expanded Hanoi skyline at r = 340..360)
+  const ridgeGeo = new THREE.CylinderGeometry(340, 360, 74, 72, 1, true);
   const posAttr = ridgeGeo.getAttribute("position");
   for (let i = 0; i < posAttr.count; i++) {
     const vx = posAttr.getX(i);

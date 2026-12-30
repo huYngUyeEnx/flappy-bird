@@ -6,6 +6,7 @@ import {
   ENABLE_EXTERNAL_ASSETS,
   NEUTRAL_INPUT,
   PLACEMENT_ROTATE_STEP_RAD,
+  RECIPES,
   SETTINGS_STORAGE_KEY,
   TPS_DESIRED_DIST,
   WORLD_SEED,
@@ -16,6 +17,7 @@ import {
 } from "../engine/cameraMath";
 import {
   cancelPlacementMode,
+  continueEndlessMode,
   createHudSnapshot,
   createInitialWorldState,
   refreshAimingState,
@@ -31,13 +33,23 @@ import type {
   AssetLoadStatus,
   CraftRecipeId,
   GraphicsQuality,
+  HotbarSlot,
   HudSnapshot,
+  PerfMetrics,
   SurvivalInput,
   SurvivalSettings,
   WorldState,
 } from "../types";
 
 const PREVENT_DEFAULT_KEYS = new Set<string>(["Space", "Tab"]);
+const DIGIT_TO_SLOT: Readonly<Record<string, HotbarSlot>> = {
+  Digit1: 1,
+  Digit2: 2,
+  Digit3: 3,
+  Digit4: 4,
+  Digit5: 5,
+  Digit6: 6,
+};
 
 function detectWebGLSupport(): boolean {
   if (typeof window === "undefined") return false;
@@ -105,6 +117,14 @@ function readSettings(): SurvivalSettings {
         typeof obj.cameraShake === "boolean"
           ? obj.cameraShake
           : DEFAULT_SETTINGS.cameraShake,
+      autoQualityFallback:
+        typeof obj.autoQualityFallback === "boolean"
+          ? obj.autoQualityFallback
+          : DEFAULT_SETTINGS.autoQualityFallback,
+      showPerfOverlay:
+        typeof obj.showPerfOverlay === "boolean"
+          ? obj.showPerfOverlay
+          : DEFAULT_SETTINGS.showPerfOverlay,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -124,6 +144,7 @@ export interface UseMistyRidgeReturn {
   webglSupported: boolean;
   assetStatus: AssetLoadStatus;
   snapshot: HudSnapshot;
+  perfMetrics: PerfMetrics;
   settings: SurvivalSettings;
   isPointerLocked: boolean;
   craftMenuOpen: boolean;
@@ -131,6 +152,7 @@ export interface UseMistyRidgeReturn {
   toastBanner: string | null;
   startGame: () => void;
   restartGame: () => void;
+  continueEndless: () => void;
   resumePointerLock: () => void;
   openCraftMenu: () => void;
   closeCraftMenu: () => void;
@@ -140,6 +162,22 @@ export interface UseMistyRidgeReturn {
   toggleCameraMode: () => void;
   craftRecipe: (recipeId: CraftRecipeId) => void;
   cancelBlueprint: () => void;
+}
+
+function isWorldStateSchemaValid(w: WorldState | null | undefined): boolean {
+  return Boolean(
+    w &&
+      Array.isArray(w.trees) &&
+      Array.isArray(w.fibers) &&
+      Array.isArray(w.ironVeins) &&
+      Array.isArray(w.frostCrystals) &&
+      w.beacon &&
+      w.player &&
+      typeof w.player.activeSlot === "number" &&
+      typeof w.player.chargeTime === "number" &&
+      typeof w.player.swingBufferTimer === "number" &&
+      typeof w.player.frostCrystal === "number"
+  );
 }
 
 export function useMistyRidge(
@@ -155,6 +193,12 @@ export function useMistyRidge(
   const [craftMenuOpen, setCraftMenuOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [toastBanner, setToastBanner] = useState<string | null>(null);
+  const [perfMetrics, setPerfMetrics] = useState<PerfMetrics>({
+    fps: 60,
+    drawCalls: 0,
+    triangles: 0,
+    quality: settings.graphicsQuality,
+  });
   const [assetStatus, setAssetStatus] = useState<AssetLoadStatus>({
     loaded: ENABLE_EXTERNAL_ASSETS ? 0 : EXTERNAL_ASSET_SPECS.length,
     total: EXTERNAL_ASSET_SPECS.length,
@@ -166,6 +210,13 @@ export function useMistyRidge(
   const worldRef = useRef<WorldState>(
     createInitialWorldState(readBestNights(), WORLD_SEED, false)
   );
+  if (!isWorldStateSchemaValid(worldRef.current)) {
+    worldRef.current = createInitialWorldState(
+      readBestNights(),
+      WORLD_SEED,
+      false
+    );
+  }
   const [snapshot, setSnapshot] = useState<HudSnapshot>(() =>
     createHudSnapshot(worldRef.current)
   );
@@ -188,20 +239,28 @@ export function useMistyRidge(
 
   const heldKeysRef = useRef<Set<string>>(new Set());
   const pendingTriggersRef = useRef<Set<string>>(new Set());
-  const pendingPrimaryRef = useRef<boolean>(false);
+  const lmbHeldRef = useRef<boolean>(false);
+  const rmbHeldRef = useRef<boolean>(false);
+  const pendingPrimaryActionRef = useRef<boolean>(false);
+  const pendingPrimaryReleaseRef = useRef<boolean>(false);
   const pendingCancelRef = useRef<boolean>(false);
+  const pendingSlotRef = useRef<HotbarSlot | null>(null);
   const pendingRotateRadRef = useRef<number>(0);
   const toastTimerRef = useRef<number | null>(null);
 
   const clearInputs = useCallback(() => {
     heldKeysRef.current.clear();
     pendingTriggersRef.current.clear();
-    pendingPrimaryRef.current = false;
+    lmbHeldRef.current = false;
+    rmbHeldRef.current = false;
+    pendingPrimaryActionRef.current = false;
+    pendingPrimaryReleaseRef.current = false;
     pendingCancelRef.current = false;
+    pendingSlotRef.current = null;
     pendingRotateRadRef.current = 0;
   }, []);
 
-  const showToast = useCallback((text: string, durationMs = 3000) => {
+  const showToast = useCallback((text: string, durationMs = 2800) => {
     setToastBanner(text);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -216,11 +275,11 @@ export function useMistyRidge(
     const el = sceneRef.current?.getDomElement();
     if (!el || typeof el.requestPointerLock !== "function") return;
     try {
-      const maybePromise = el.requestPointerLock() as unknown as Promise<void> | undefined;
+      const maybePromise = el.requestPointerLock() as unknown as
+        | Promise<void>
+        | undefined;
       if (maybePromise && typeof maybePromise.catch === "function") {
-        void maybePromise.catch(() => {
-          // Browser declined automatic lock — resume overlay remains visible so user clicks once
-        });
+        void maybePromise.catch(() => {});
       }
     } catch {
       // Ignore pointer lock rejection
@@ -246,7 +305,10 @@ export function useMistyRidge(
     if (patch.graphicsQuality && patch.graphicsQuality !== prev.graphicsQuality) {
       sceneRef.current?.applyGraphicsQuality(next.graphicsQuality);
     }
-    if (typeof patch.cameraShake === "boolean" && patch.cameraShake !== prev.cameraShake) {
+    if (
+      typeof patch.cameraShake === "boolean" &&
+      patch.cameraShake !== prev.cameraShake
+    ) {
       sceneRef.current?.setCameraShakeEnabled(next.cameraShake);
     }
     setSettings(next);
@@ -275,7 +337,7 @@ export function useMistyRidge(
       nextMode === "FPS"
         ? "Góc nhìn thứ nhất (FPS)"
         : "Góc nhìn thứ ba (TPS)",
-      1600
+      1500
     );
   }, [updateSettings, showToast]);
 
@@ -284,6 +346,7 @@ export function useMistyRidge(
     clearInputs();
     setSettingsOpen(false);
     setCraftMenuOpen(true);
+    setSnapshot(createHudSnapshot(worldRef.current));
     exitLockSafe();
   }, [clearInputs, exitLockSafe]);
 
@@ -318,13 +381,27 @@ export function useMistyRidge(
     setCraftMenuOpen(false);
     setSettingsOpen(false);
     setSnapshot(createHudSnapshot(fresh));
-    showToast("Hoàng hôn buông xuống — Gom gỗ & đá dựng Lửa trại trước khi trời tối!", 4200);
+    showToast(
+      "Hoàng hôn buông xuống — Gom gỗ, đá, sợi cỏ dựng trại · Chuột phải để Đỡ/Parry!",
+      4200
+    );
     requestLockSafe();
   }, [clearInputs, requestLockSafe, showToast]);
 
   const restartGame = useCallback(() => {
     startGame();
   }, [startGame]);
+
+  const continueEndless = useCallback(() => {
+    soundRef.current?.unlock();
+    clearInputs();
+    continueEndlessMode(worldRef.current);
+    setCraftMenuOpen(false);
+    setSettingsOpen(false);
+    setSnapshot(createHudSnapshot(worldRef.current));
+    showToast("Chế độ Endless — Cột Tín Hiệu đã rực sáng trên Đỉnh Tuyết!", 3600);
+    requestLockSafe();
+  }, [clearInputs, requestLockSafe, showToast]);
 
   const resumePointerLock = useCallback(() => {
     soundRef.current?.unlock();
@@ -336,6 +413,7 @@ export function useMistyRidge(
   const craftRecipe = useCallback(
     (recipeId: CraftRecipeId) => {
       soundRef.current?.unlock();
+      const recipe = RECIPES[recipeId];
       const res = triggerCraftOrBlueprint(
         worldRef.current,
         recipeId,
@@ -346,13 +424,17 @@ export function useMistyRidge(
         soundRef.current?.playEvents(res.events);
       }
       setSnapshot(createHudSnapshot(worldRef.current));
-      setCraftMenuOpen(false);
-      if (recipeId === "TORCH") {
-        showToast("Đã chế tạo Đuốc cầm tay — Bấm F để bật/tắt", 2400);
+
+      if (recipe.isPlacement) {
+        setCraftMenuOpen(false);
+        showToast(
+          `Đặt ${recipe.name} — Chuột trái đặt · R xoay · Chuột phải hủy`,
+          2800
+        );
+        requestLockSafe();
       } else {
-        showToast("Chế độ đặt Blueprint — Chuột trái đặt · R xoay · Chuột phải hủy", 2800);
+        showToast(`Đã chế tạo: ${recipe.name}`, 2000);
       }
-      requestLockSafe();
     },
     [requestLockSafe, showToast]
   );
@@ -367,6 +449,15 @@ export function useMistyRidge(
     const container = containerRef.current;
     if (!container || !webglSupported) return;
 
+    if (!isWorldStateSchemaValid(worldRef.current)) {
+      worldRef.current = createInitialWorldState(
+        readBestNights(),
+        WORLD_SEED,
+        false
+      );
+      setSnapshot(createHudSnapshot(worldRef.current));
+    }
+
     let scene: MistyRidgeScene;
     try {
       scene = new MistyRidgeScene(
@@ -375,13 +466,13 @@ export function useMistyRidge(
         settingsRef.current.graphicsQuality,
         settingsRef.current.cameraShake
       );
-    } catch {
+    } catch (err) {
+      console.error("[MistyRidge] WebGL scene init failed:", err);
       setWebglSupported(false);
       return;
     }
     sceneRef.current = scene;
 
-    // Non-blocking Stage 2 `.glb` / `.hdr` discovery with instant procedural fallback
     const assetAbort = new AbortController();
     void loadMistyRidgeAssets(
       scene.getRenderer(),
@@ -415,9 +506,22 @@ export function useMistyRidge(
       }
     };
 
+    const isCanvasLocked = () =>
+      pointerLockedRef.current ||
+      document.pointerLockElement === scene.getDomElement();
+
     const handleMouseMove = (e: MouseEvent) => {
-      if (!pointerLockedRef.current) return;
+      if (!isCanvasLocked()) return;
       if (worldRef.current.phase !== "PLAYING") return;
+
+      // Sync mouse button bitmask so neither LMB nor RMB can ever get stuck
+      if ((e.buttons & 2) === 0 && rmbHeldRef.current) {
+        rmbHeldRef.current = false;
+      }
+      if ((e.buttons & 1) === 0 && lmbHeldRef.current) {
+        lmbHeldRef.current = false;
+        pendingPrimaryReleaseRef.current = true;
+      }
 
       const sens = settingsRef.current.mouseSensitivity;
       const dx = Math.max(-180, Math.min(180, e.movementX));
@@ -430,36 +534,76 @@ export function useMistyRidge(
     };
 
     const handleMouseDown = (e: MouseEvent) => {
-      if (!pointerLockedRef.current) return;
       if (worldRef.current.phase !== "PLAYING") return;
+      if (!isCanvasLocked()) {
+        // Clicking directly on canvas while no modal is open re-engages Pointer Lock
+        if (
+          e.target === scene.getDomElement() &&
+          !craftOpenRef.current &&
+          !settingsOpenRef.current
+        ) {
+          requestLockSafe();
+        }
+        return;
+      }
       soundRef.current?.unlock();
+      if ((e.buttons & 2) === 0) rmbHeldRef.current = false;
+
       if (e.button === 0) {
-        pendingPrimaryRef.current = true;
+        lmbHeldRef.current = true;
+        pendingPrimaryActionRef.current = true;
       } else if (e.button === 2) {
-        pendingCancelRef.current = true;
+        if (worldRef.current.placementMode !== null) {
+          pendingCancelRef.current = true;
+        } else {
+          rmbHeldRef.current = true;
+        }
+      }
+    };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      if (e.button === 0) {
+        if (lmbHeldRef.current && isCanvasLocked()) {
+          pendingPrimaryReleaseRef.current = true;
+        }
+        lmbHeldRef.current = false;
+      } else if (e.button === 2) {
+        rmbHeldRef.current = false;
       }
     };
 
     const handleContextMenu = (e: MouseEvent) => {
-      if (pointerLockedRef.current || worldRef.current.placementMode) {
+      if (
+        pointerLockedRef.current ||
+        worldRef.current.placementMode !== null ||
+        worldRef.current.phase === "PLAYING"
+      ) {
         e.preventDefault();
       }
     };
 
     const handleWheel = (e: WheelEvent) => {
-      if (!pointerLockedRef.current || !worldRef.current.placementMode) return;
+      if (!pointerLockedRef.current) return;
       e.preventDefault();
       const dir = e.deltaY >= 0 ? 1 : -1;
-      pendingRotateRadRef.current += dir * PLACEMENT_ROTATE_STEP_RAD;
+      if (worldRef.current.placementMode !== null) {
+        pendingRotateRadRef.current += dir * PLACEMENT_ROTATE_STEP_RAD;
+      } else {
+        const cur = pendingSlotRef.current ?? worldRef.current.player.activeSlot;
+        const nextSlot = (((cur - 1 + dir + 6) % 6) + 1) as HotbarSlot;
+        pendingSlotRef.current = nextSlot;
+      }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       soundRef.current?.unlock();
-      if (PREVENT_DEFAULT_KEYS.has(e.code) && worldRef.current.phase === "PLAYING") {
+      if (
+        PREVENT_DEFAULT_KEYS.has(e.code) &&
+        worldRef.current.phase === "PLAYING"
+      ) {
         e.preventDefault();
       }
 
-      // B or Tab toggles Craft / Build Menu (NEVER Esc!)
       if (
         (e.code === "KeyB" || e.code === "Tab") &&
         !e.repeat &&
@@ -474,7 +618,6 @@ export function useMistyRidge(
         return;
       }
 
-      // V toggles FPS / TPS camera mode quickly
       if (
         e.code === "KeyV" &&
         !e.repeat &&
@@ -486,7 +629,6 @@ export function useMistyRidge(
         return;
       }
 
-      // R rotates Blueprint smoothly
       if (
         e.code === "KeyR" &&
         !e.repeat &&
@@ -498,6 +640,13 @@ export function useMistyRidge(
       }
 
       if (!pointerLockedRef.current) return;
+
+      const slotPick = DIGIT_TO_SLOT[e.code];
+      if (slotPick && !e.repeat) {
+        pendingSlotRef.current = slotPick;
+        return;
+      }
+
       heldKeysRef.current.add(e.code);
       if (!e.repeat) {
         pendingTriggersRef.current.add(e.code);
@@ -515,6 +664,7 @@ export function useMistyRidge(
     document.addEventListener("pointerlockchange", handlePointerLockChange);
     window.addEventListener("mousemove", handleMouseMove);
     window.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("mouseup", handleMouseUp);
     window.addEventListener("contextmenu", handleContextMenu);
     window.addEventListener("wheel", handleWheel, { passive: false });
     window.addEventListener("keydown", handleKeyDown, { passive: false });
@@ -525,10 +675,33 @@ export function useMistyRidge(
     let lastTime = performance.now();
     let hudSyncAccum = 0;
 
+    // Rolling FPS & Auto-Quality Fallback trackers (0 GC allocations)
+    let fpsFrameCount = 0;
+    let fpsSampleAccum = 0;
+    let rollingFps = 60;
+    let lowFpsDuration = 0;
+
+    // Cached HUD diff keys for smart 10-12Hz throttling
     let lastHp = Math.ceil(worldRef.current.player.hp);
     let lastWood = worldRef.current.player.wood;
     let lastStone = worldRef.current.player.stone;
-    let lastBerries = worldRef.current.player.berries;
+    let lastFiber = worldRef.current.player.fiber;
+    let lastOre = worldRef.current.player.ironOre;
+    let lastIngot = worldRef.current.player.ironIngot;
+    let lastHide = worldRef.current.player.hide;
+    let lastCrystal = worldRef.current.player.frostCrystal;
+    let lastMeat = worldRef.current.player.rawMeat + worldRef.current.player.cookedMeat;
+    let lastBerries =
+      worldRef.current.player.berries +
+      worldRef.current.player.roastedBerries +
+      worldRef.current.player.bandages;
+    let lastSlot = worldRef.current.player.activeSlot;
+    let lastBlocking = worldRef.current.player.isBlocking;
+    let lastParryBonus = worldRef.current.player.parryBonusTimer > 0;
+    let lastFrostbite = worldRef.current.player.isFrostbitten;
+    let lastBeaconStatus = worldRef.current.beacon.status;
+    let lastBeaconSec = Math.ceil(worldRef.current.beacon.defenseTimer);
+    let lastChargeStep = 0;
     let lastPhase = worldRef.current.phase;
     let lastNight = worldRef.current.isNight;
     let lastPromptLabel = worldRef.current.crosshairPrompt?.label ?? "";
@@ -536,6 +709,13 @@ export function useMistyRidge(
 
     const tick = (now: number) => {
       rafId = window.requestAnimationFrame(tick);
+
+      // Pause heavy simulation & WebGL rendering completely while tab is hidden
+      if (document.hidden) {
+        lastTime = now;
+        return;
+      }
+
       const rawDt = (now - lastTime) / 1000;
       lastTime = now;
       const dt = Math.min(0.05, Math.max(0.0001, rawDt));
@@ -577,19 +757,25 @@ export function useMistyRidge(
           moveRight,
           sprint: held.has("ShiftLeft") || held.has("ShiftRight"),
           jump: trig.has("Space"),
-          primaryAction: pendingPrimaryRef.current,
+          primaryAction: pendingPrimaryActionRef.current,
+          primaryHeld: lmbHeldRef.current,
+          primaryReleased: pendingPrimaryReleaseRef.current,
+          secondaryHeld: rmbHeldRef.current,
           cancelBlueprint: pendingCancelRef.current,
           interact: trig.has("KeyE"),
           eatBerry: trig.has("KeyQ"),
           toggleTorch: trig.has("KeyF"),
+          selectSlot: pendingSlotRef.current,
           rotateBlueprintRad: pendingRotateRadRef.current,
           cameraMode: settingsRef.current.cameraMode,
           tpsCamDist: tpsCamDistRef.current,
         };
 
         trig.clear();
-        pendingPrimaryRef.current = false;
+        pendingPrimaryActionRef.current = false;
+        pendingPrimaryReleaseRef.current = false;
         pendingCancelRef.current = false;
+        pendingSlotRef.current = null;
         pendingRotateRadRef.current = 0;
 
         const { events } = stepSurvival(world, input, dt);
@@ -599,9 +785,21 @@ export function useMistyRidge(
           soundRef.current?.playEvents(events);
 
           for (const ev of events) {
-            if (ev.type === "NIGHT_START") {
+            if (ev.type === "PARRY") {
+              showToast("PARRY CHUẨN! Quái choáng 1.6s · Đòn kế tiếp x1.8!", 1900);
+            } else if (ev.type === "EAT_BERRY") {
+              const wStr = ev.warmthGain > 0 ? ` · +${ev.warmthGain} Nhiệt` : "";
+              showToast(`${ev.itemLabel}: +${ev.healed} Máu${wStr}`, 1600);
+            } else if (ev.type === "SLEEP_TO_DAWN") {
               showToast(
-                `Đêm ${ev.nightNumber} buông xuống — Giữ lửa và đề phòng sinh vật rừng!`,
+                ev.isNewRecord
+                  ? `Nghỉ qua đêm an toàn! Sống sót ${ev.nightsSurvived} đêm (Kỷ lục mới!)`
+                  : `Nghỉ qua đêm trong Lều — Bình minh ngày ${ev.nightsSurvived + 1}!`,
+                3600
+              );
+            } else if (ev.type === "NIGHT_START") {
+              showToast(
+                `Đêm ${ev.nightNumber} buông xuống — Giữ lửa & canh chuột phải Parry!`,
                 3800
               );
             } else if (ev.type === "DAWN_SURVIVED") {
@@ -613,6 +811,22 @@ export function useMistyRidge(
               );
             } else if (ev.type === "NEW_RECORD") {
               saveBestNights(ev.bestNights);
+            } else if (ev.type === "BEACON_DEPOSIT") {
+              showToast(
+                `Đã nạp Cột Tín Hiệu (Sắt ${ev.depositedIngots}/3 · Tinh thể Băng ${ev.depositedCrystals}/3)`,
+                2800
+              );
+            } else if (ev.type === "BEACON_IGNITE") {
+              showToast(
+                "CỘT TÍN HIỆU KHỞI ĐỘNG! Thủ đỉnh núi 45 giây chống Sói Băng!",
+                4600
+              );
+            } else if (ev.type === "VICTORY") {
+              exitLockSafe();
+              showToast(
+                "CHIẾN THẮNG! Tia sáng Cột Tín Hiệu đã xuyên thấu màn sương về Hà Nội!",
+                4800
+              );
             } else if (ev.type === "GAME_OVER") {
               exitLockSafe();
             }
@@ -639,25 +853,104 @@ export function useMistyRidge(
         dt
       );
 
+      // Rolling FPS meter + Auto-Quality Fallback (< 38 FPS sustained 4s)
+      fpsFrameCount += 1;
+      fpsSampleAccum += rawDt;
+      if (fpsSampleAccum >= 0.5) {
+        const instantFps = fpsFrameCount / Math.max(0.05, fpsSampleAccum);
+        rollingFps = rollingFps * 0.55 + instantFps * 0.45;
+
+        if (settingsRef.current.showPerfOverlay) {
+          const rm = scene.getRenderMetrics();
+          setPerfMetrics({
+            fps: Math.round(rollingFps),
+            drawCalls: rm.drawCalls,
+            triangles: rm.triangles,
+            quality: settingsRef.current.graphicsQuality,
+          });
+        }
+
+        if (
+          simulationActive &&
+          settingsRef.current.autoQualityFallback &&
+          settingsRef.current.graphicsQuality !== "low"
+        ) {
+          if (rollingFps < 38) {
+            lowFpsDuration += fpsSampleAccum;
+            if (lowFpsDuration >= 4.0) {
+              lowFpsDuration = 0;
+              const nextQ: GraphicsQuality =
+                settingsRef.current.graphicsQuality === "high" ? "medium" : "low";
+              updateSettings({ graphicsQuality: nextQ });
+              showToast(
+                `Tự động hạ đồ họa xuống "${nextQ === "medium" ? "Vừa" : "Thấp"}" để giữ mượt`,
+                3200
+              );
+            }
+          } else {
+            lowFpsDuration = 0;
+          }
+        } else {
+          lowFpsDuration = 0;
+        }
+
+        fpsFrameCount = 0;
+        fpsSampleAccum = 0;
+      }
+
+      // Throttled HUD sync (~10.5 Hz) with immediate refresh on meaningful state changes
       hudSyncAccum += dt;
-      const curHp = Math.ceil(world.player.hp);
+      const p = world.player;
+      const curHp = Math.ceil(p.hp);
+      const curMeat = p.rawMeat + p.cookedMeat;
+      const curBerries = p.berries + p.roastedBerries + p.bandages;
+      const curParryBonus = p.parryBonusTimer > 0;
+      const curChargeStep = Math.round(p.chargeTime * 12);
       const curPromptLabel = world.crosshairPrompt?.label ?? "";
+      const curBeaconSec = Math.ceil(world.beacon.defenseTimer);
+
       const immediate =
         curHp !== lastHp ||
-        world.player.wood !== lastWood ||
-        world.player.stone !== lastStone ||
-        world.player.berries !== lastBerries ||
+        p.wood !== lastWood ||
+        p.stone !== lastStone ||
+        p.fiber !== lastFiber ||
+        p.ironOre !== lastOre ||
+        p.ironIngot !== lastIngot ||
+        p.hide !== lastHide ||
+        p.frostCrystal !== lastCrystal ||
+        curMeat !== lastMeat ||
+        curBerries !== lastBerries ||
+        p.activeSlot !== lastSlot ||
+        p.isBlocking !== lastBlocking ||
+        curParryBonus !== lastParryBonus ||
+        p.isFrostbitten !== lastFrostbite ||
+        world.beacon.status !== lastBeaconStatus ||
+        curBeaconSec !== lastBeaconSec ||
+        curChargeStep !== lastChargeStep ||
         world.phase !== lastPhase ||
         world.isNight !== lastNight ||
         curPromptLabel !== lastPromptLabel ||
         world.placementMode !== lastPlacement;
 
-      if (immediate || hudSyncAccum >= 0.065) {
+      if (immediate || hudSyncAccum >= 0.095) {
         hudSyncAccum = 0;
         lastHp = curHp;
-        lastWood = world.player.wood;
-        lastStone = world.player.stone;
-        lastBerries = world.player.berries;
+        lastWood = p.wood;
+        lastStone = p.stone;
+        lastFiber = p.fiber;
+        lastOre = p.ironOre;
+        lastIngot = p.ironIngot;
+        lastHide = p.hide;
+        lastCrystal = p.frostCrystal;
+        lastMeat = curMeat;
+        lastBerries = curBerries;
+        lastSlot = p.activeSlot;
+        lastBlocking = p.isBlocking;
+        lastParryBonus = curParryBonus;
+        lastFrostbite = p.isFrostbitten;
+        lastBeaconStatus = world.beacon.status;
+        lastBeaconSec = curBeaconSec;
+        lastChargeStep = curChargeStep;
         lastPhase = world.phase;
         lastNight = world.isNight;
         lastPromptLabel = curPromptLabel;
@@ -678,6 +971,7 @@ export function useMistyRidge(
       document.removeEventListener("pointerlockchange", handlePointerLockChange);
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("mouseup", handleMouseUp);
       window.removeEventListener("contextmenu", handleContextMenu);
       window.removeEventListener("wheel", handleWheel);
       window.removeEventListener("keydown", handleKeyDown);
@@ -697,14 +991,17 @@ export function useMistyRidge(
     closeCraftMenu,
     exitLockSafe,
     openCraftMenu,
+    requestLockSafe,
     showToast,
     toggleCameraMode,
+    updateSettings,
   ]);
 
   return {
     webglSupported,
     assetStatus,
     snapshot,
+    perfMetrics,
     settings,
     isPointerLocked,
     craftMenuOpen,
@@ -712,6 +1009,7 @@ export function useMistyRidge(
     toastBanner,
     startGame,
     restartGame,
+    continueEndless,
     resumePointerLock,
     openCraftMenu,
     closeCraftMenu,

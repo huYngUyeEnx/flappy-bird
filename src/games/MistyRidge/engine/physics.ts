@@ -1,15 +1,23 @@
 import {
+  BEACON_COLLISION_RADIUS,
   CAMPFIRE_COLLISION_RADIUS,
   DROP_MAGNET_RANGE,
   FENCE_COLLISION_RADIUS,
+  FURNACE_COLLISION_RADIUS,
   GRAVITY,
+  IRON_VEIN_MAX_HP,
+  PLAYER_BLOCK_SPEED_MULT,
   PLAYER_JUMP_VELOCITY,
   PLAYER_RADIUS,
   PLAYER_SPRINT_SPEED,
   PLAYER_WALK_SPEED,
+  RESOURCE_REGROW_SAFE_CAMP_RADIUS,
+  SHELTER_COLLISION_RADIUS,
+  STAMINA_REGEN_BLOCK,
   STAMINA_REGEN_IDLE,
   STAMINA_REGEN_WALK,
   STAMINA_SPRINT_DRAIN,
+  WORKBENCH_COLLISION_RADIUS,
   WORLD_RADIUS,
 } from "../constants";
 import type { SurvivalEvent, SurvivalInput, WorldState } from "../types";
@@ -68,6 +76,15 @@ export function resolveEntityCollisions(
     nz = (nz / distFromCenter) * maxR;
   }
 
+  // Solid Summit Beacon plinth collision on the Snow Peak
+  [nx, nz] = pushOutOfCircle(
+    nx,
+    nz,
+    state.beacon.x,
+    state.beacon.z,
+    radius + BEACON_COLLISION_RADIUS
+  );
+
   for (let i = 0; i < state.trees.length; i++) {
     const t = state.trees[i];
     if (!t.alive) continue;
@@ -93,6 +110,7 @@ export function resolveEntityCollisions(
 
   for (let i = 0; i < state.structures.length; i++) {
     const s = state.structures[i];
+    if (s.kind === "SPIKE_TRAP") continue; // Walkable spike bed
     if (s.kind === "CAMPFIRE") {
       [nx, nz] = pushOutOfCircle(
         nx,
@@ -101,7 +119,31 @@ export function resolveEntityCollisions(
         s.z,
         radius + CAMPFIRE_COLLISION_RADIUS
       );
-    } else if (includeFences && s.kind === "FENCE") {
+    } else if (s.kind === "WORKBENCH") {
+      [nx, nz] = pushOutOfCircle(
+        nx,
+        nz,
+        s.x,
+        s.z,
+        radius + WORKBENCH_COLLISION_RADIUS
+      );
+    } else if (s.kind === "FURNACE") {
+      [nx, nz] = pushOutOfCircle(
+        nx,
+        nz,
+        s.x,
+        s.z,
+        radius + FURNACE_COLLISION_RADIUS
+      );
+    } else if (s.kind === "SHELTER") {
+      [nx, nz] = pushOutOfCircle(
+        nx,
+        nz,
+        s.x,
+        s.z,
+        radius + SHELTER_COLLISION_RADIUS
+      );
+    } else if (includeFences && (s.kind === "FENCE" || s.kind === "STONE_WALL")) {
       [nx, nz] = pushOutOfCircle(
         nx,
         nz,
@@ -141,12 +183,19 @@ export function stepPlayerMovement(
     moveZ /= moveLen;
   }
 
-  const wantsSprint = input.sprint && p.isMoving && p.stamina > 2;
+  const wantsSprint =
+    !p.isBlocking && input.sprint && p.isMoving && p.stamina > 2;
   p.isSprinting = wantsSprint;
-  const moveSpeed = wantsSprint ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED;
+  const moveSpeed = p.isBlocking
+    ? PLAYER_WALK_SPEED * PLAYER_BLOCK_SPEED_MULT
+    : wantsSprint
+      ? PLAYER_SPRINT_SPEED
+      : PLAYER_WALK_SPEED;
 
   if (wantsSprint) {
     p.stamina = Math.max(0, p.stamina - STAMINA_SPRINT_DRAIN * dt);
+  } else if (p.isBlocking) {
+    p.stamina = Math.min(p.maxStamina, p.stamina + STAMINA_REGEN_BLOCK * dt);
   } else {
     const regen = p.isMoving ? STAMINA_REGEN_WALK : STAMINA_REGEN_IDLE;
     p.stamina = Math.min(p.maxStamina, p.stamina + regen * dt);
@@ -244,6 +293,21 @@ export function stepFallingTreesAndDrops(
     }
   }
 
+  // Helper: new Phase 3A nodes only regrow outside > 12m from spawn & any camp structure
+  const isOutsideCampZone = (x: number, z: number): boolean => {
+    if (Math.hypot(x, z) <= RESOURCE_REGROW_SAFE_CAMP_RADIUS) return false;
+    for (let sIdx = 0; sIdx < state.structures.length; sIdx++) {
+      const s = state.structures[sIdx];
+      if (
+        (s.kind === "CAMPFIRE" || s.kind === "SHELTER" || s.kind === "WORKBENCH") &&
+        Math.hypot(x - s.x, z - s.z) <= RESOURCE_REGROW_SAFE_CAMP_RADIUS
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   // Berry Bush Regrowth
   for (let i = 0; i < state.berryBushes.length; i++) {
     const b = state.berryBushes[i];
@@ -252,6 +316,43 @@ export function stepFallingTreesAndDrops(
       if (b.regrowTimer <= 0) {
         b.hasBerries = true;
         b.regrowTimer = 0;
+      }
+    }
+  }
+
+  // Fiber Regrowth (slow respawn outside > 12m camp radius)
+  for (let i = 0; i < state.fibers.length; i++) {
+    const f = state.fibers[i];
+    if (f.harvested) {
+      f.regrowTimer -= dt;
+      if (f.regrowTimer <= 0 && isOutsideCampZone(f.x, f.z)) {
+        f.harvested = false;
+        f.regrowTimer = 0;
+      }
+    }
+  }
+
+  // Iron Ore Vein Regrowth (slow respawn outside > 12m camp radius)
+  for (let i = 0; i < state.ironVeins.length; i++) {
+    const v = state.ironVeins[i];
+    if (v.depleted) {
+      v.regrowTimer -= dt;
+      if (v.regrowTimer <= 0 && isOutsideCampZone(v.x, v.z)) {
+        v.depleted = false;
+        v.hp = IRON_VEIN_MAX_HP;
+        v.regrowTimer = 0;
+      }
+    }
+  }
+
+  // Frost Crystal Regrowth on Snow Peak
+  for (let i = 0; i < state.frostCrystals.length; i++) {
+    const c = state.frostCrystals[i];
+    if (c.harvested) {
+      c.regrowTimer -= dt;
+      if (c.regrowTimer <= 0 && isOutsideCampZone(c.x, c.z)) {
+        c.harvested = false;
+        c.regrowTimer = 0;
       }
     }
   }
@@ -282,7 +383,12 @@ export function stepFallingTreesAndDrops(
       if (distToPlayer < 0.85) {
         if (d.kind === "WOOD") p.wood += d.amount;
         else if (d.kind === "STONE") p.stone += d.amount;
-        else p.berries += d.amount;
+        else if (d.kind === "BERRY") p.berries += d.amount;
+        else if (d.kind === "FIBER") p.fiber += d.amount;
+        else if (d.kind === "IRON_ORE") p.ironOre += d.amount;
+        else if (d.kind === "HIDE") p.hide += d.amount;
+        else if (d.kind === "RAW_MEAT") p.rawMeat += d.amount;
+        else if (d.kind === "FROST_CRYSTAL") p.frostCrystal += d.amount;
         events.push({ type: "PICKUP", kind: d.kind, amount: d.amount });
         state.drops.splice(i, 1);
       }

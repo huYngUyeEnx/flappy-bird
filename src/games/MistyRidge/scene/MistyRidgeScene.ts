@@ -3,7 +3,14 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { GRAPHICS_PRESETS, TREE_ARCHETYPES, TREE_KIND_ORDER } from "../constants";
+import {
+  GRAPHICS_PRESETS,
+  HEAVY_CHARGE_THRESHOLD,
+  MAX_DYNAMIC_POINT_LIGHTS,
+  PROP_SHADOW_CULL_DIST,
+  TREE_ARCHETYPES,
+  TREE_KIND_ORDER,
+} from "../constants";
 import {
   computeCameraPose,
   getFallingTreeFootprint,
@@ -12,6 +19,7 @@ import { createSeededRng, getGroundHeight } from "../engine/worldGen";
 import type {
   CameraMode,
   GraphicsQuality,
+  MonsterKind,
   PlacementKind,
   SurvivalEvent,
   TreeKind,
@@ -21,6 +29,7 @@ import {
   type BerryBushVisual,
   type CampfireVisual,
   type MonsterRig,
+  type MonsterVisualMode,
   type PlayerRig,
   createBerryBushCardGeometry,
   createBerryBushVisual,
@@ -30,6 +39,7 @@ import {
   createFenceMesh,
   createMonsterRig,
   createPlayerRig,
+  syncPlayerRigGear,
 } from "./assetFactory";
 import type { LoadedAssetPack } from "./assetLoader";
 import { type BoulderAssetPack, createPainterlyBoulders } from "./boulderBuilder";
@@ -59,9 +69,47 @@ import {
   evaluatePainterlyAtmosphere,
 } from "./shaders/painterly";
 import { type PainterlySkySystem, createPainterlySky } from "./skyDome";
+import {
+  type SnowfallSystem,
+  type SummitBeaconVisual,
+  createFrostCrystalGeometry,
+  createFrostCrystalMaterial,
+  createFrostWolfRig,
+  createSnowfallSystem,
+  createSummitBeaconVisual,
+} from "./snowPeakVisuals";
 import { createSkylineBuildingTextures } from "./textures";
+import {
+  createFiberClumpGeometry,
+  createFurnaceMesh,
+  createIronVeinGeometry,
+  createShelterMesh,
+  createSpikeTrapMesh,
+  createStoneWallMesh,
+  createWorkbenchMesh,
+} from "./toolBuilders";
 
 const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
+
+interface DynamicLightCandidate {
+  x: number;
+  y: number;
+  z: number;
+  colorHex: number;
+  intensity: number;
+  distance: number;
+  distSq: number;
+}
+
+const ALL_PLACEMENT_KINDS: readonly PlacementKind[] = [
+  "CAMPFIRE",
+  "FENCE",
+  "WORKBENCH",
+  "FURNACE",
+  "SPIKE_TRAP",
+  "SHELTER",
+  "STONE_WALL",
+];
 
 /**
  * Painterly Stylized Three.js Scene for Misty Ridge (100% TypeScript + GLSL):
@@ -83,6 +131,8 @@ export class MistyRidgeScene {
   private readonly groundAndGrass: GroundAndGrassSystem;
   private readonly boulders: BoulderAssetPack;
   private readonly gpuParticles: MistyRidgeGpuParticles;
+  private readonly summitBeacon: SummitBeaconVisual;
+  private readonly snowfall: SnowfallSystem;
   private forestAssets: PainterlyForestAssets;
 
   private readonly composer: EffectComposer;
@@ -99,15 +149,29 @@ export class MistyRidgeScene {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly skylineMat: THREE.ShaderMaterial;
 
-  // Shared painterly entity materials & rosette berry-bush geometry
+  // Strict Pool of max 4 Dynamic Non-Shadow PointLights (0 castShadow ever!)
+  private readonly lightPool: THREE.PointLight[] = [];
+  private readonly lightCandidates: DynamicLightCandidate[] = [];
+
+  // Shared painterly entity materials & Phase 3A resource meshes
   private readonly bushCardsGeo: THREE.BufferGeometry;
   private readonly bushCardsMat: THREE.ShaderMaterial;
+  private readonly fiberGeo: THREE.BufferGeometry;
+  private readonly fiberMat: THREE.ShaderMaterial;
+  private readonly ironVeinGeo: THREE.BufferGeometry;
+  private readonly ironVeinMat: THREE.ShaderMaterial;
+  private readonly frostCrystalGeo: THREE.BufferGeometry;
+  private readonly frostCrystalMat: THREE.ShaderMaterial;
   private readonly berryMat: THREE.ShaderMaterial;
   private readonly berryDarkMat: THREE.ShaderMaterial;
   private readonly woodMat: THREE.ShaderMaterial;
+  private readonly darkWoodMat: THREE.ShaderMaterial;
   private readonly dropStoneMat: THREE.ShaderMaterial;
+  private readonly darkStoneMat: THREE.ShaderMaterial;
+  private readonly hideMat: THREE.ShaderMaterial;
+  private readonly meatMat: THREE.ShaderMaterial;
 
-  // 5-Archetype InstancedMesh Forest grouped by TreeKind (Trunks + Dense 2-Layer Rosette Leaf Cards — NO solid cores!)
+  // 5-Archetype InstancedMesh Forest + Fiber & Iron Vein InstancedMeshes
   private readonly treeBatches = new Map<
     TreeKind,
     {
@@ -117,30 +181,36 @@ export class MistyRidgeScene {
   >();
   private treeSlotLookup: Array<{ kind: TreeKind; slot: number }> = [];
   private treeAliveCache: boolean[] = [];
+  private fiberInstancedMesh: THREE.InstancedMesh | null = null;
+  private fiberVisibleCache: boolean[] = [];
+  private ironVeinInstancedMesh: THREE.InstancedMesh | null = null;
+  private ironVisibleCache: boolean[] = [];
+  private frostCrystalInstancedMesh: THREE.InstancedMesh | null = null;
+  private frostCrystalVisibleCache: boolean[] = [];
 
   private readonly rockVisuals = new Map<string, THREE.Object3D>();
   private readonly bushVisuals = new Map<string, BerryBushVisual>();
   private readonly fallingTreeVisuals = new Map<string, THREE.Group>();
   private readonly dropVisuals = new Map<string, THREE.Group>();
   private readonly campfireVisuals = new Map<string, CampfireVisual>();
-  private readonly fenceVisuals = new Map<string, THREE.Group>();
-  private readonly monsterVisuals = new Map<string, MonsterRig>();
+  private readonly structureVisuals = new Map<string, THREE.Group>();
+  private readonly monsterVisuals = new Map<
+    string,
+    { kind: MonsterKind; rig: MonsterRig }
+  >();
 
   private readonly playerRig: PlayerRig;
-  private readonly blueprintCampfire: {
-    root: THREE.Group;
-    material: THREE.MeshBasicMaterial;
-  };
-  private readonly blueprintFence: {
-    root: THREE.Group;
-    material: THREE.MeshBasicMaterial;
-  };
+  private readonly blueprintGhosts = new Map<
+    PlacementKind,
+    { root: THREE.Group; material: THREE.MeshBasicMaterial }
+  >();
   private readonly disposableTextures: THREE.Texture[] = [];
 
   private elapsed = 0;
+  private shadowCullAccum = 0;
   private readonly handleResizeBound: () => void;
 
-  // Scratch math objects (0 per-frame allocations)
+  // Zero-allocation scratch containers & math objects (0 per-frame GC!)
   private readonly tmpMat = new THREE.Matrix4();
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
@@ -150,6 +220,13 @@ export class MistyRidgeScene {
   private readonly tmpScale = new THREE.Vector3();
   private readonly tmpEuler = new THREE.Euler();
   private readonly tmpColor = new THREE.Color();
+  private readonly tmpTorchPos = new THREE.Vector3();
+  private readonly scratchDirtyKinds = new Set<TreeKind>();
+  private readonly scratchFallingIds = new Set<string>();
+  private readonly scratchDropIds = new Set<string>();
+  private readonly scratchCampIds = new Set<string>();
+  private readonly scratchStructIds = new Set<string>();
+  private readonly scratchMonsterIds = new Set<string>();
 
   constructor(
     container: HTMLElement,
@@ -182,19 +259,21 @@ export class MistyRidgeScene {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xa9d2e0);
 
-    this.camera = new THREE.PerspectiveCamera(64, width / height, 0.12, 420);
+    this.camera = new THREE.PerspectiveCamera(64, width / height, 0.12, 560);
     this.scene.add(this.camera);
 
     // Shared Painterly Uniform Bus
     this.env = createPainterlyEnvUniforms();
 
-    // Post-processing: Linear HDR HalfFloat EffectComposer -> selective UnrealBloomPass -> OutputPass
+    // Post-processing: Linear HDR EffectComposer -> Half-Res UnrealBloomPass -> OutputPass
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(width, height);
     this.renderPass = new RenderPass(this.scene, this.camera);
+    const halfW = Math.max(1, Math.floor(width / 2));
+    const halfH = Math.max(1, Math.floor(height / 2));
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
+      new THREE.Vector2(halfW, halfH),
       preset.bloomStrength,
       preset.bloomRadius,
       preset.bloomThreshold
@@ -204,9 +283,27 @@ export class MistyRidgeScene {
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(this.outputPass);
 
-    // 1. Lights: strictly ONE shadow-casting DirectionalLight + HemisphereLight
+    // 1. Lights: strictly ONE shadow-casting DirectionalLight + HemisphereLight + 4 Pooled Non-Shadow PointLights
     this.hemiLight = new THREE.HemisphereLight(0xa9d2e0, 0x5b7c8a, 1.05);
     this.scene.add(this.hemiLight);
+
+    for (let i = 0; i < MAX_DYNAMIC_POINT_LIGHTS; i++) {
+      const pl = new THREE.PointLight(0xff8a30, 0, 16, 1.55);
+      pl.castShadow = false;
+      this.scene.add(pl);
+      this.lightPool.push(pl);
+    }
+    for (let i = 0; i < 24; i++) {
+      this.lightCandidates.push({
+        x: 0,
+        y: 0,
+        z: 0,
+        colorHex: 0xff8a30,
+        intensity: 0,
+        distance: 16,
+        distSq: Number.POSITIVE_INFINITY,
+      });
+    }
 
     this.mainDirLight = new THREE.DirectionalLight(0xfff1cc, 2.05);
     this.mainDirLight.position.set(28, 34, -22);
@@ -245,7 +342,7 @@ export class MistyRidgeScene {
     // 5. 5-Archetype Painterly Forest Prototypes (Curved Trunks + Branches + Dense 2-Layer Rosette Leaf Cards)
     this.forestAssets = createPainterlyForestAssets(this.env, initialQuality);
 
-    // 6. Shared Painterly Entity Materials & Rosette Berry-Bush Cards
+    // 6. Shared Painterly Entity Materials, Rosette Berry-Bush, Fiber & Iron Vein Assets
     this.bushCardsGeo = createBerryBushCardGeometry();
     this.bushCardsMat = createRosetteFoliageMaterial(
       this.env,
@@ -255,6 +352,24 @@ export class MistyRidgeScene {
         fallbackTintHex: 0x8fd189,
       }
     );
+    this.fiberGeo = createFiberClumpGeometry();
+    this.fiberMat = createPainterlyEntityMaterial(this.env, {
+      colorHex: 0xdcc05c, // Bright sunlit golden-wheat highland flax reeds (easy to spot vs green grass!)
+      rimColorHex: 0xfff8cc,
+      rimStrength: 0.56,
+      rimPower: 2.1,
+      emissiveHex: 0x3d2e08,
+      emissiveIntensity: 0.24,
+    });
+    this.ironVeinGeo = createIronVeinGeometry();
+    this.ironVeinMat = createPainterlyEntityMaterial(this.env, {
+      colorHex: 0x454e59, // Dark magnetite rock with crisp steel-blue specular glint
+      rimColorHex: 0xcbe4ff,
+      rimStrength: 0.52,
+      rimPower: 2.2,
+    });
+    this.frostCrystalGeo = createFrostCrystalGeometry();
+    this.frostCrystalMat = createFrostCrystalMaterial(this.env);
     this.berryMat = createPainterlyEntityMaterial(this.env, {
       colorHex: 0xd9384a,
       rimColorHex: 0xffb3bc,
@@ -274,10 +389,30 @@ export class MistyRidgeScene {
       rimColorHex: 0xffe8c2,
       rimStrength: 0.26,
     });
+    this.darkWoodMat = createPainterlyEntityMaterial(this.env, {
+      colorHex: 0x5c422c,
+      rimColorHex: 0xf0d6b4,
+      rimStrength: 0.22,
+    });
     this.dropStoneMat = createPainterlyEntityMaterial(this.env, {
       colorHex: 0x767874,
       rimColorHex: 0xdce6ed,
       rimStrength: 0.28,
+    });
+    this.darkStoneMat = createPainterlyEntityMaterial(this.env, {
+      colorHex: 0x575d63,
+      rimColorHex: 0xd0dde8,
+      rimStrength: 0.3,
+    });
+    this.hideMat = createPainterlyEntityMaterial(this.env, {
+      colorHex: 0x8f684e,
+      rimColorHex: 0xf7dfc8,
+      rimStrength: 0.28,
+    });
+    this.meatMat = createPainterlyEntityMaterial(this.env, {
+      colorHex: 0xb83b44,
+      rimColorHex: 0xffb8bd,
+      rimStrength: 0.34,
     });
 
     // 7. Upgraded Multi-Tier Reflective Hanoi Urban Skyline
@@ -290,28 +425,30 @@ export class MistyRidgeScene {
     );
     this.buildDistantHanoiSkyline(initialWorld.worldSeed);
 
-    // 8. Unified Stylized Painterly Survivor Rig (with Fresnel Rim + Torch Bounce)
+    // 8. Unified Stylized Painterly Survivor Rig (All Weapons, Shields & Lantern)
     this.playerRig = createPlayerRig(this.env);
     this.scene.add(this.playerRig.root);
     this.camera.add(this.playerRig.fpsViewmodel);
-    this.scene.add(this.playerRig.torchLight);
 
-    // 9. Blueprint Preview Ghosts
-    this.blueprintCampfire = createBlueprintGhost("CAMPFIRE");
-    this.blueprintCampfire.root.visible = false;
-    this.scene.add(this.blueprintCampfire.root);
+    // 9. Blueprint Preview Ghosts (all 7 PlacementKinds)
+    for (const kind of ALL_PLACEMENT_KINDS) {
+      const ghost = createBlueprintGhost(kind);
+      ghost.root.visible = false;
+      this.scene.add(ghost.root);
+      this.blueprintGhosts.set(kind, ghost);
+    }
 
-    this.blueprintFence = createBlueprintGhost("FENCE");
-    this.blueprintFence.root.visible = false;
-    this.scene.add(this.blueprintFence.root);
-
-    // 10. GPU Drag/Gravity Particles, Skirt Bursts, Pollen/Fireflies & Camera Shake
+    // 10. GPU Drag/Gravity Particles, Summit Beacon Finale & 1-Draw-Call GPU Snowfall
     this.gpuParticles = new MistyRidgeGpuParticles(
       this.scene,
       this.env,
       initialQuality,
       cameraShakeEnabled
     );
+    this.summitBeacon = createSummitBeaconVisual(this.env);
+    this.scene.add(this.summitBeacon.root);
+    this.snowfall = createSnowfallSystem(this.env);
+    this.scene.add(this.snowfall.points);
 
     // 11. Populate Initial Seeded Forest, Boulders & Berry Bushes
     this.rebuildWorldNodes(initialWorld);
@@ -326,6 +463,13 @@ export class MistyRidgeScene {
 
   public getRenderer(): THREE.WebGLRenderer {
     return this.renderer;
+  }
+
+  public getRenderMetrics(): { drawCalls: number; triangles: number } {
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+    };
   }
 
   public applyGraphicsQuality(quality: GraphicsQuality): void {
@@ -361,6 +505,10 @@ export class MistyRidgeScene {
     this.bloomPass.threshold = preset.bloomThreshold;
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(width, height);
+    this.bloomPass.setSize(
+      Math.max(1, Math.floor(width / 2)),
+      Math.max(1, Math.floor(height / 2))
+    );
 
     this.gpuParticles.setQuality(quality);
     this.groundAndGrass.setQuality(quality, this.lastKnownWorld);
@@ -518,22 +666,25 @@ export class MistyRidgeScene {
     const spireMesh = new THREE.InstancedMesh(spireGeo, this.skylineMat, towerCount);
     shaftMesh.castShadow = false;
     shaftMesh.receiveShadow = false;
+    shaftMesh.frustumCulled = false;
     crownMesh.castShadow = false;
     crownMesh.receiveShadow = false;
+    crownMesh.frustumCulled = false;
     spireMesh.castShadow = false;
     spireMesh.receiveShadow = false;
+    spireMesh.frustumCulled = false;
 
     const dummy = new THREE.Object3D();
 
     for (let i = 0; i < towerCount; i++) {
-      const spreadX = (i / (towerCount - 1) - 0.5) * 300 + (rng() - 0.5) * 14;
-      const depthZ = -175 - rng() * 58;
-      const nearLandmark = Math.abs(spreadX + 12) < 44;
-      const width = 5.0 + rng() * 6.5;
-      const depth = 5.0 + rng() * 6.5;
-      const height = nearLandmark ? 34 + rng() * 34 : 18 + rng() * 26;
+      const spreadX = (i / (towerCount - 1) - 0.5) * 420 + (rng() - 0.5) * 16;
+      const depthZ = -235 - rng() * 68;
+      const nearLandmark = Math.abs(spreadX - 18) < 58;
+      const width = 5.8 + rng() * 7.2;
+      const depth = 5.8 + rng() * 7.2;
+      const height = nearLandmark ? 44 + rng() * 44 : 24 + rng() * 32;
       const rotY = (rng() - 0.5) * 0.22;
-      const baseY = -15.5;
+      const baseY = -18.5;
 
       // 1. Main architectural shaft
       dummy.position.set(spreadX, baseY, depthZ);
@@ -584,6 +735,22 @@ export class MistyRidgeScene {
     }
     this.treeBatches.clear();
 
+    if (this.fiberInstancedMesh) {
+      this.scene.remove(this.fiberInstancedMesh);
+      this.fiberInstancedMesh.dispose();
+      this.fiberInstancedMesh = null;
+    }
+    if (this.ironVeinInstancedMesh) {
+      this.scene.remove(this.ironVeinInstancedMesh);
+      this.ironVeinInstancedMesh.dispose();
+      this.ironVeinInstancedMesh = null;
+    }
+    if (this.frostCrystalInstancedMesh) {
+      this.scene.remove(this.frostCrystalInstancedMesh);
+      this.frostCrystalInstancedMesh.dispose();
+      this.frostCrystalInstancedMesh = null;
+    }
+
     for (const obj of this.rockVisuals.values()) this.scene.remove(obj);
     this.rockVisuals.clear();
     for (const b of this.bushVisuals.values()) this.scene.remove(b.root);
@@ -597,9 +764,9 @@ export class MistyRidgeScene {
     this.dropVisuals.clear();
     for (const c of this.campfireVisuals.values()) this.scene.remove(c.root);
     this.campfireVisuals.clear();
-    for (const f of this.fenceVisuals.values()) this.scene.remove(f);
-    this.fenceVisuals.clear();
-    for (const m of this.monsterVisuals.values()) this.scene.remove(m.root);
+    for (const f of this.structureVisuals.values()) this.scene.remove(f);
+    this.structureVisuals.clear();
+    for (const m of this.monsterVisuals.values()) this.scene.remove(m.rig.root);
     this.monsterVisuals.clear();
 
     // 1. 5-Archetype Painterly Forest InstancedMeshes grouped by TreeKind (0 solid cores!)
@@ -637,6 +804,7 @@ export class MistyRidgeScene {
       );
       trunkMesh.castShadow = true;
       trunkMesh.receiveShadow = true;
+      trunkMesh.frustumCulled = false;
 
       const cardsMesh = new THREE.InstancedMesh(
         proto.cardsGeo,
@@ -645,6 +813,7 @@ export class MistyRidgeScene {
       );
       cardsMesh.castShadow = true;
       cardsMesh.receiveShadow = true;
+      cardsMesh.frustumCulled = false;
       cardsMesh.customDepthMaterial = this.forestAssets.cardsDepthMat;
 
       for (let slot = 0; slot < indices.length; slot++) {
@@ -668,7 +837,8 @@ export class MistyRidgeScene {
           kind,
           t.seedOffset,
           world.worldSeed,
-          this.tmpColor
+          this.tmpColor,
+          t.y
         );
         cardsMesh.setColorAt(slot, this.tmpColor);
       }
@@ -723,8 +893,104 @@ export class MistyRidgeScene {
       this.bushVisuals.set(b.id, vis);
     }
 
-    // 4. Sync grass suppression & flora around new world seed
+    // 4. InstancedMesh Wild Fiber Clumps (1 draw call for all reeds!)
+    if (world.fibers.length > 0) {
+      const fMesh = new THREE.InstancedMesh(
+        this.fiberGeo,
+        this.fiberMat,
+        world.fibers.length
+      );
+      fMesh.castShadow = false;
+      fMesh.receiveShadow = true;
+      fMesh.frustumCulled = false;
+      this.fiberVisibleCache = new Array<boolean>(world.fibers.length);
+      for (let i = 0; i < world.fibers.length; i++) {
+        const f = world.fibers[i];
+        const vis = !f.harvested;
+        this.fiberVisibleCache[i] = vis;
+        if (vis) {
+          this.tmpPos.set(f.x, f.y, f.z);
+          this.tmpEuler.set(0, f.yaw, 0);
+          this.tmpQuat.setFromEuler(this.tmpEuler);
+          this.tmpScale.setScalar(f.scale);
+          this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+          fMesh.setMatrixAt(i, this.tmpMat);
+        } else {
+          fMesh.setMatrixAt(i, ZERO_MATRIX);
+        }
+      }
+      fMesh.instanceMatrix.needsUpdate = true;
+      this.fiberInstancedMesh = fMesh;
+      this.scene.add(fMesh);
+    }
+
+    // 5. InstancedMesh Rare Iron Ore Veins (1 draw call for all veins!)
+    if (world.ironVeins.length > 0) {
+      const ivMesh = new THREE.InstancedMesh(
+        this.ironVeinGeo,
+        this.ironVeinMat,
+        world.ironVeins.length
+      );
+      ivMesh.castShadow = true;
+      ivMesh.receiveShadow = true;
+      ivMesh.frustumCulled = false;
+      this.ironVisibleCache = new Array<boolean>(world.ironVeins.length);
+      for (let i = 0; i < world.ironVeins.length; i++) {
+        const iv = world.ironVeins[i];
+        const vis = !iv.depleted;
+        this.ironVisibleCache[i] = vis;
+        if (vis) {
+          this.tmpPos.set(iv.x, iv.y, iv.z);
+          this.tmpEuler.set(0, iv.yaw, 0);
+          this.tmpQuat.setFromEuler(this.tmpEuler);
+          this.tmpScale.setScalar(iv.scale);
+          this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+          ivMesh.setMatrixAt(i, this.tmpMat);
+        } else {
+          ivMesh.setMatrixAt(i, ZERO_MATRIX);
+        }
+      }
+      ivMesh.instanceMatrix.needsUpdate = true;
+      this.ironVeinInstancedMesh = ivMesh;
+      this.scene.add(ivMesh);
+    }
+
+    // 5b. InstancedMesh Snow Peak Frost Crystals (1 draw call for all 10 crystal nodes!)
+    if (world.frostCrystals.length > 0) {
+      const fcMesh = new THREE.InstancedMesh(
+        this.frostCrystalGeo,
+        this.frostCrystalMat,
+        world.frostCrystals.length
+      );
+      fcMesh.castShadow = false;
+      fcMesh.receiveShadow = true;
+      fcMesh.frustumCulled = false;
+      this.frostCrystalVisibleCache = new Array<boolean>(
+        world.frostCrystals.length
+      );
+      for (let i = 0; i < world.frostCrystals.length; i++) {
+        const fc = world.frostCrystals[i];
+        const vis = !fc.harvested;
+        this.frostCrystalVisibleCache[i] = vis;
+        if (vis) {
+          this.tmpPos.set(fc.x, fc.y, fc.z);
+          this.tmpEuler.set(0, fc.yaw, 0);
+          this.tmpQuat.setFromEuler(this.tmpEuler);
+          this.tmpScale.setScalar(fc.scale);
+          this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+          fcMesh.setMatrixAt(i, this.tmpMat);
+        } else {
+          fcMesh.setMatrixAt(i, ZERO_MATRIX);
+        }
+      }
+      fcMesh.instanceMatrix.needsUpdate = true;
+      this.frostCrystalInstancedMesh = fcMesh;
+      this.scene.add(fcMesh);
+    }
+
+    // 6. Sync grass suppression & flora around new world seed
     this.groundAndGrass.rebuildFlora(world);
+    this.shadowCullAccum = 99;
   }
 
   public spawnEvents(events: SurvivalEvent[]): void {
@@ -792,10 +1058,116 @@ export class MistyRidgeScene {
     }
   }
 
+  /**
+   * Strict 4-PointLight Pool (0 castShadow ever!):
+   * Picks up to 4 closest dynamic firelights (lit Campfires, Furnaces, Player Torch/Lantern)
+   * relative to camera with ZERO per-frame allocations!
+   */
+  private updateDynamicLightPool(
+    state: WorldState,
+    torchWorldPos: THREE.Vector3,
+    torchOn: boolean
+  ): void {
+    const cx = this.camera.position.x;
+    const cy = this.camera.position.y;
+    const cz = this.camera.position.z;
+    let count = 0;
+    const cap = this.lightCandidates.length;
+
+    if (torchOn && count < cap) {
+      const isLantern = state.player.lightGear === "lantern";
+      const flick = isLantern
+        ? 0.96 + Math.sin(this.elapsed * 9) * 0.04
+        : computeFireFlicker(this.elapsed, 3.1);
+      const c = this.lightCandidates[count++];
+      c.x = torchWorldPos.x;
+      c.y = torchWorldPos.y;
+      c.z = torchWorldPos.z;
+      c.colorHex = isLantern ? 0xffd27d : 0xff9b42;
+      c.intensity = (isLantern ? 13.5 : 10.5) * flick;
+      c.distance = isLantern ? 18 : 14;
+      c.distSq = 0; // Player hand light always prioritized
+    }
+
+    for (let i = 0; i < state.structures.length && count < cap; i++) {
+      const s = state.structures[i];
+      if (s.kind === "CAMPFIRE" && s.fuel > 0) {
+        const fuelRatio = Math.min(1, s.fuel / 45);
+        const flick = computeFireFlicker(this.elapsed, s.x + s.z);
+        const dx = s.x - cx;
+        const dy = s.y + 1.15 - cy;
+        const dz = s.z - cz;
+        const c = this.lightCandidates[count++];
+        c.x = s.x;
+        c.y = s.y + 1.15;
+        c.z = s.z;
+        c.colorHex = 0xff8a30;
+        c.intensity = (10 + fuelRatio * 9) * flick;
+        c.distance = 18;
+        c.distSq = dx * dx + dy * dy + dz * dz;
+      } else if (s.kind === "FURNACE") {
+        const flick = computeFireFlicker(this.elapsed, s.x * 1.3 + s.z);
+        const dx = s.x - cx;
+        const dy = s.y + 0.65 - cy;
+        const dz = s.z - cz;
+        const c = this.lightCandidates[count++];
+        c.x = s.x;
+        c.y = s.y + 0.65;
+        c.z = s.z;
+        c.colorHex = 0xff6b26;
+        c.intensity = 7.5 * flick;
+        c.distance = 12;
+        c.distSq = dx * dx + dy * dy + dz * dz;
+      }
+    }
+
+    // Feed glowing Summit Beacon into strict 4-PointLight pool when DEFENDING or LIT!
+    if (state.beacon.status !== "UNLIT" && count < cap) {
+      const b = state.beacon;
+      const dx = b.x - cx;
+      const dy = b.y + 4.5 - cy;
+      const dz = b.z - cz;
+      const c = this.lightCandidates[count++];
+      c.x = b.x;
+      c.y = b.y + 4.5;
+      c.z = b.z;
+      c.colorHex = b.status === "LIT" ? 0xcffafe : 0x38bdf8;
+      c.intensity = b.status === "LIT" ? 26 : 20;
+      c.distance = 26;
+      c.distSq = dx * dx + dy * dy + dz * dz;
+    }
+
+    // Partial selection sort for closest MAX_DYNAMIC_POINT_LIGHTS (zero allocations!)
+    const activeLights = Math.min(MAX_DYNAMIC_POINT_LIGHTS, count);
+    for (let slot = 0; slot < activeLights; slot++) {
+      let bestIdx = slot;
+      for (let j = slot + 1; j < count; j++) {
+        if (this.lightCandidates[j].distSq < this.lightCandidates[bestIdx].distSq) {
+          bestIdx = j;
+        }
+      }
+      if (bestIdx !== slot) {
+        const tmp = this.lightCandidates[slot];
+        this.lightCandidates[slot] = this.lightCandidates[bestIdx];
+        this.lightCandidates[bestIdx] = tmp;
+      }
+      const chosen = this.lightCandidates[slot];
+      const pl = this.lightPool[slot];
+      pl.position.set(chosen.x, chosen.y, chosen.z);
+      pl.color.setHex(chosen.colorHex);
+      pl.intensity = chosen.intensity;
+      pl.distance = chosen.distance;
+    }
+
+    for (let slot = activeLights; slot < MAX_DYNAMIC_POINT_LIGHTS; slot++) {
+      this.lightPool[slot].intensity = 0;
+    }
+  }
+
   private syncDynamicEntities(state: WorldState): void {
-    // 1. Hide felled trees across their exact TreeKind InstancedMesh batch
+    // 1. Hide felled trees across their exact TreeKind InstancedMesh batch (0 alloc!)
     if (this.treeBatches.size > 0) {
-      const dirtyKinds = new Set<TreeKind>();
+      this.scratchDirtyKinds.clear();
       for (let i = 0; i < state.trees.length; i++) {
         const alive = state.trees[i].alive;
         if (this.treeAliveCache[i] !== alive) {
@@ -806,17 +1178,89 @@ export class MistyRidgeScene {
             if (batch && slotInfo) {
               batch.trunkMesh.setMatrixAt(slotInfo.slot, ZERO_MATRIX);
               batch.cardsMesh.setMatrixAt(slotInfo.slot, ZERO_MATRIX);
-              dirtyKinds.add(slotInfo.kind);
+              this.scratchDirtyKinds.add(slotInfo.kind);
             }
           }
         }
       }
-      for (const kind of dirtyKinds) {
+      for (const kind of this.scratchDirtyKinds) {
         const batch = this.treeBatches.get(kind);
         if (batch) {
           batch.trunkMesh.instanceMatrix.needsUpdate = true;
           batch.cardsMesh.instanceMatrix.needsUpdate = true;
         }
+      }
+    }
+
+    // 1b. Sync Fiber & Iron Ore Vein InstancedMeshes (harvest / deplete / slow regrow)
+    if (this.fiberInstancedMesh) {
+      let dirtyFiber = false;
+      for (let i = 0; i < state.fibers.length; i++) {
+        const f = state.fibers[i];
+        const vis = !f.harvested;
+        if (this.fiberVisibleCache[i] !== vis) {
+          this.fiberVisibleCache[i] = vis;
+          if (vis) {
+            this.tmpPos.set(f.x, f.y, f.z);
+            this.tmpEuler.set(0, f.yaw, 0);
+            this.tmpQuat.setFromEuler(this.tmpEuler);
+            this.tmpScale.setScalar(f.scale);
+            this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+            this.fiberInstancedMesh.setMatrixAt(i, this.tmpMat);
+          } else {
+            this.fiberInstancedMesh.setMatrixAt(i, ZERO_MATRIX);
+          }
+          dirtyFiber = true;
+        }
+      }
+      if (dirtyFiber) this.fiberInstancedMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.ironVeinInstancedMesh) {
+      let dirtyIron = false;
+      for (let i = 0; i < state.ironVeins.length; i++) {
+        const iv = state.ironVeins[i];
+        const vis = !iv.depleted;
+        if (this.ironVisibleCache[i] !== vis) {
+          this.ironVisibleCache[i] = vis;
+          if (vis) {
+            this.tmpPos.set(iv.x, iv.y, iv.z);
+            this.tmpEuler.set(0, iv.yaw, 0);
+            this.tmpQuat.setFromEuler(this.tmpEuler);
+            this.tmpScale.setScalar(iv.scale);
+            this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+            this.ironVeinInstancedMesh.setMatrixAt(i, this.tmpMat);
+          } else {
+            this.ironVeinInstancedMesh.setMatrixAt(i, ZERO_MATRIX);
+          }
+          dirtyIron = true;
+        }
+      }
+      if (dirtyIron) this.ironVeinInstancedMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.frostCrystalInstancedMesh) {
+      let dirtyCrystal = false;
+      for (let i = 0; i < state.frostCrystals.length; i++) {
+        const fc = state.frostCrystals[i];
+        const vis = !fc.harvested;
+        if (this.frostCrystalVisibleCache[i] !== vis) {
+          this.frostCrystalVisibleCache[i] = vis;
+          if (vis) {
+            this.tmpPos.set(fc.x, fc.y, fc.z);
+            this.tmpEuler.set(0, fc.yaw, 0);
+            this.tmpQuat.setFromEuler(this.tmpEuler);
+            this.tmpScale.setScalar(fc.scale);
+            this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+            this.frostCrystalInstancedMesh.setMatrixAt(i, this.tmpMat);
+          } else {
+            this.frostCrystalInstancedMesh.setMatrixAt(i, ZERO_MATRIX);
+          }
+          dirtyCrystal = true;
+        }
+      }
+      if (dirtyCrystal) {
+        this.frostCrystalInstancedMesh.instanceMatrix.needsUpdate = true;
       }
     }
 
@@ -830,10 +1274,10 @@ export class MistyRidgeScene {
       if (vis) vis.berriesGroup.visible = b.hasBerries;
     }
 
-    // 3. Standalone Painterly Falling Trees (exact archetype, height, girth, lean & tint!)
-    const activeFallingIds = new Set<string>();
+    // 3. Standalone Painterly Falling Trees (0 per-frame Set alloc!)
+    this.scratchFallingIds.clear();
     for (const ft of state.fallingTrees) {
-      activeFallingIds.add(ft.id);
+      this.scratchFallingIds.add(ft.id);
       let mesh = this.fallingTreeVisuals.get(ft.id);
       if (!mesh) {
         const srcTree = state.trees.find((t) => t.id === ft.id);
@@ -842,7 +1286,8 @@ export class MistyRidgeScene {
           ft.kind,
           seedOffset,
           state.worldSeed,
-          this.tmpColor
+          this.tmpColor,
+          ft.y
         );
         mesh = createPainterlyFallingTree(
           this.forestAssets,
@@ -866,24 +1311,29 @@ export class MistyRidgeScene {
       mesh.quaternion.copy(this.tmpTiltQuat).multiply(this.tmpYawQuat);
     }
     for (const [id, mesh] of this.fallingTreeVisuals.entries()) {
-      if (!activeFallingIds.has(id)) {
+      if (!this.scratchFallingIds.has(id)) {
         this.scene.remove(mesh);
         disposeFallingTreeGroup(mesh);
         this.fallingTreeVisuals.delete(id);
       }
     }
 
-    // 4. Loose Resource Drops on Ground
-    const activeDropIds = new Set<string>();
+    // 4. Loose Resource Drops on Ground (all 7 DropKinds!)
+    this.scratchDropIds.clear();
     for (const d of state.drops) {
-      activeDropIds.add(d.id);
+      this.scratchDropIds.add(d.id);
       let mesh = this.dropVisuals.get(d.id);
       if (!mesh) {
         mesh = createDropMesh(
           d.kind,
           this.woodMat,
           this.dropStoneMat,
-          this.berryMat
+          this.berryMat,
+          this.fiberMat,
+          this.ironVeinMat,
+          this.hideMat,
+          this.meatMat,
+          this.frostCrystalMat
         );
         this.scene.add(mesh);
         this.dropVisuals.set(d.id, mesh);
@@ -896,21 +1346,21 @@ export class MistyRidgeScene {
       mesh.rotation.y = this.elapsed * 0.9 + d.z;
     }
     for (const [id, mesh] of this.dropVisuals.entries()) {
-      if (!activeDropIds.has(id)) {
+      if (!this.scratchDropIds.has(id)) {
         this.scene.remove(mesh);
         this.dropVisuals.delete(id);
       }
     }
 
-    // 5. Built Structures (Campfires + Wooden Palisade Fences)
+    // 5. Built Structures (All 7 Types: Campfire, Fence, Stone Wall, Workbench, Furnace, Spike Trap, Shelter)
     const campTpl = this.loadedAssets?.campfireTemplate ?? null;
     const fenceTpl = this.loadedAssets?.fenceTemplate ?? null;
-    const activeCampIds = new Set<string>();
-    const activeFenceIds = new Set<string>();
+    this.scratchCampIds.clear();
+    this.scratchStructIds.clear();
 
     for (const s of state.structures) {
       if (s.kind === "CAMPFIRE") {
-        activeCampIds.add(s.id);
+        this.scratchCampIds.add(s.id);
         let vis = this.campfireVisuals.get(s.id);
         if (!vis) {
           vis = createCampfireVisual(this.dropStoneMat, this.woodMat, campTpl);
@@ -929,83 +1379,130 @@ export class MistyRidgeScene {
             (0.68 + fuelRatio * 0.45) * flicker,
             0.72 + fuelRatio * 0.35
           );
-          vis.light.intensity = (10 + fuelRatio * 9) * flicker;
-        } else {
-          vis.light.intensity = 0;
         }
       } else {
-        activeFenceIds.add(s.id);
-        let mesh = this.fenceVisuals.get(s.id);
+        this.scratchStructIds.add(s.id);
+        let mesh = this.structureVisuals.get(s.id);
         if (!mesh) {
-          mesh = createFenceMesh(this.woodMat, fenceTpl);
+          if (s.kind === "WORKBENCH") {
+            mesh = createWorkbenchMesh(
+              this.woodMat,
+              this.darkWoodMat,
+              this.ironVeinMat
+            );
+          } else if (s.kind === "FURNACE") {
+            mesh = createFurnaceMesh(this.darkStoneMat).root;
+          } else if (s.kind === "SPIKE_TRAP") {
+            mesh = createSpikeTrapMesh(this.woodMat, this.darkWoodMat);
+          } else if (s.kind === "SHELTER") {
+            mesh = createShelterMesh(this.woodMat, this.hideMat);
+          } else if (s.kind === "STONE_WALL") {
+            mesh = createStoneWallMesh(this.dropStoneMat, this.darkStoneMat);
+          } else {
+            mesh = createFenceMesh(this.woodMat, fenceTpl);
+          }
           mesh.position.set(s.x, s.y, s.z);
           mesh.rotation.y = s.yaw;
           this.scene.add(mesh);
-          this.fenceVisuals.set(s.id, mesh);
+          this.structureVisuals.set(s.id, mesh);
         }
-        const hpRatio = s.hp / s.maxHp;
-        mesh.rotation.z = hpRatio < 0.5 ? (1 - hpRatio) * 0.14 : 0;
+        if (s.kind === "FENCE" || s.kind === "STONE_WALL") {
+          const hpRatio = s.hp / s.maxHp;
+          mesh.rotation.z = hpRatio < 0.5 ? (1 - hpRatio) * 0.12 : 0;
+        }
       }
     }
 
     for (const [id, vis] of this.campfireVisuals.entries()) {
-      if (!activeCampIds.has(id)) {
+      if (!this.scratchCampIds.has(id)) {
         this.scene.remove(vis.root);
         this.campfireVisuals.delete(id);
       }
     }
-    for (const [id, mesh] of this.fenceVisuals.entries()) {
-      if (!activeFenceIds.has(id)) {
+    for (const [id, mesh] of this.structureVisuals.entries()) {
+      if (!this.scratchStructIds.has(id)) {
         this.scene.remove(mesh);
-        this.fenceVisuals.delete(id);
+        this.structureVisuals.delete(id);
       }
     }
 
-    // 6. Night Forest Stalker Monsters
+    // 6. Forest Stalkers & Snow Peak Frost Wolves (WINDUP telegraph + STRIKE + STAGGERED poses!)
     const stalkerTpl = this.loadedAssets?.stalkerTemplate ?? null;
-    const activeMonsterIds = new Set<string>();
+    this.scratchMonsterIds.clear();
     for (const m of state.monsters) {
-      activeMonsterIds.add(m.id);
-      let rig = this.monsterVisuals.get(m.id);
-      if (!rig) {
-        rig = createMonsterRig(this.env, stalkerTpl);
+      this.scratchMonsterIds.add(m.id);
+      let entry = this.monsterVisuals.get(m.id);
+      if (!entry || entry.kind !== m.kind) {
+        if (entry) this.scene.remove(entry.rig.root);
+        const rig =
+          m.kind === "FROST_WOLF"
+            ? createFrostWolfRig(this.env)
+            : createMonsterRig(this.env, stalkerTpl);
         this.scene.add(rig.root);
-        this.monsterVisuals.set(m.id, rig);
+        entry = { kind: m.kind, rig };
+        this.monsterVisuals.set(m.id, entry);
       }
+      const rig = entry.rig;
+      const isWolf = m.kind === "FROST_WOLF";
       rig.root.position.set(m.x, m.y, m.z);
       rig.root.rotation.y = m.yaw;
 
-      const stride = Math.sin(this.elapsed * 9.5 + m.x) * 0.6;
-      rig.leftLeg.rotation.x = stride;
-      rig.rightLeg.rotation.x = -stride;
-
-      if (m.attackAnimTimer > 0) {
-        const swipe = Math.sin((m.attackAnimTimer / 0.34) * Math.PI);
-        rig.leftArm.rotation.x = -1.6 * swipe - 0.3;
-        rig.rightArm.rotation.x = -1.8 * swipe - 0.3;
+      const stride = Math.sin(this.elapsed * (isWolf ? 12.5 : 9.5) + m.x) * 0.65;
+      if (m.staggerTimer > 0) {
+        rig.leftLeg.rotation.x = 0.18;
+        rig.rightLeg.rotation.x = -0.18;
+        rig.torso.rotation.x = -0.34;
+        rig.torso.rotation.z = Math.sin(this.elapsed * 16) * 0.16;
+        rig.leftArm.rotation.x = -0.65;
+        rig.rightArm.rotation.x = -0.55;
+      } else if (m.attackPhase === "WINDUP") {
+        // Unmistakable telegraph: crouched rear-up for crisp Timed Parry!
+        rig.leftLeg.rotation.x = 0.25;
+        rig.rightLeg.rotation.x = -0.25;
+        rig.torso.rotation.x = isWolf ? -0.45 : -0.22;
+        rig.torso.rotation.z = 0;
+        rig.leftArm.rotation.x = isWolf ? -1.45 : -2.55;
+        rig.rightArm.rotation.x = isWolf ? -1.55 : -2.65;
+      } else if (m.attackPhase === "STRIKE" || m.attackAnimTimer > 0) {
+        const swipe = Math.sin(
+          (Math.max(0.01, m.attackAnimTimer) / 0.34) * Math.PI
+        );
+        rig.torso.rotation.x = (isWolf ? 0.38 : 0.32) * swipe;
+        rig.torso.rotation.z = 0;
+        rig.leftArm.rotation.x = -1.5 * swipe - 0.25;
+        rig.rightArm.rotation.x = -1.65 * swipe - 0.25;
       } else if (m.aiState === "FLEE_LIGHT") {
-        rig.leftArm.rotation.x = -0.9;
-        rig.rightArm.rotation.x = -0.9;
+        rig.torso.rotation.x = 0;
+        rig.torso.rotation.z = 0;
+        rig.leftLeg.rotation.x = stride;
+        rig.rightLeg.rotation.x = -stride;
+        rig.leftArm.rotation.x = isWolf ? -stride : -0.9;
+        rig.rightArm.rotation.x = isWolf ? stride : -0.9;
       } else {
-        rig.leftArm.rotation.x = -0.35 - stride * 0.4;
-        rig.rightArm.rotation.x = -0.35 + stride * 0.4;
+        rig.torso.rotation.x = 0;
+        rig.torso.rotation.z = 0;
+        rig.leftLeg.rotation.x = stride;
+        rig.rightLeg.rotation.x = -stride;
+        rig.leftArm.rotation.x = isWolf ? -stride * 0.9 : -0.35 - stride * 0.4;
+        rig.rightArm.rotation.x = isWolf ? stride * 0.9 : -0.35 + stride * 0.4;
       }
 
-      rig.setHitFlash(m.hitFlashTimer > 0);
+      let mode: MonsterVisualMode = "NONE";
+      if (m.hitFlashTimer > 0) mode = "HIT";
+      else if (m.attackPhase === "WINDUP") mode = "WINDUP";
+      else if (m.staggerTimer > 0) mode = "STAGGERED";
+      rig.setVisualMode(mode);
     }
-    for (const [id, rig] of this.monsterVisuals.entries()) {
-      if (!activeMonsterIds.has(id)) {
-        this.scene.remove(rig.root);
+    for (const [id, entry] of this.monsterVisuals.entries()) {
+      if (!this.scratchMonsterIds.has(id)) {
+        this.scene.remove(entry.rig.root);
         this.monsterVisuals.delete(id);
       }
     }
 
-    // 7. Blueprint Placement Ghost
+    // 7. Blueprint Placement Ghost (all 7 PlacementKinds)
     const bp = state.blueprintPreview;
-    const syncGhost = (
-      kind: PlacementKind,
-      ghost: { root: THREE.Group; material: THREE.MeshBasicMaterial }
-    ) => {
+    for (const [kind, ghost] of this.blueprintGhosts.entries()) {
       if (bp && bp.kind === kind) {
         ghost.root.visible = true;
         ghost.root.position.set(bp.x, bp.y, bp.z);
@@ -1014,9 +1511,7 @@ export class MistyRidgeScene {
       } else {
         ghost.root.visible = false;
       }
-    };
-    syncGhost("CAMPFIRE", this.blueprintCampfire);
-    syncGhost("FENCE", this.blueprintFence);
+    }
   }
 
   private updatePlayerAndCamera(
@@ -1039,7 +1534,6 @@ export class MistyRidgeScene {
       this.playerRig.rightLeg.rotation.x = 0;
       this.playerRig.tpsRightArm.rotation.x = -0.15;
       this.playerRig.tpsLeftArm.rotation.x = 0.08;
-      this.playerRig.torchLight.intensity = 0;
       this.env.uTorchInt.value = 0;
 
       const orbit = Math.sin(this.elapsed * 0.14) * 0.34;
@@ -1049,31 +1543,26 @@ export class MistyRidgeScene {
       this.camera.position.set(camX, camY, camZ);
       this.camera.lookAt(0, spawnY + 1.55, -28);
       this.sky.updateCameraPosition(this.camera.position);
+      this.updateDynamicLightPool(state, this.tmpTorchPos, false);
       return;
     }
 
-    const walkFreq = p.isSprinting ? 12.5 : 8.5;
+    const walkFreq = p.isSprinting ? 12.5 : p.isBlocking ? 5.5 : 8.5;
     const stride = p.isMoving && p.grounded ? Math.sin(this.elapsed * walkFreq) : 0;
     const swingNorm =
       p.swingTimer > 0 ? 1 - p.swingTimer / p.swingDuration : 0;
     const swingArc = swingNorm > 0 ? Math.sin(swingNorm * Math.PI) : 0;
+    const chargeNorm = Math.min(1, p.chargeTime / HEAVY_CHARGE_THRESHOLD);
+    const isSpear = p.activeSlot === 3 && p.spearTier !== "none";
+    const hasShield = p.shieldTier !== "none";
 
-    // Warm torch flicker (non-shadow PointLight + painterly shader uniform bounce)
+    // Sync active weapon, shield & handheld light gear + shader bounce
     const torchOn = p.hasTorch && p.torchLit;
     const torchFlicker = computeFireFlicker(this.elapsed, 3.1);
-    this.playerRig.fpsTorchGroup.visible = p.hasTorch;
-    this.playerRig.tpsTorchGroup.visible = p.hasTorch;
-    this.playerRig.fpsTorchFlame.visible = torchOn;
-    this.playerRig.tpsTorchFlame.visible = torchOn;
-    if (torchOn) {
-      this.playerRig.fpsTorchFlame.scale.setScalar(torchFlicker);
-      this.playerRig.tpsTorchFlame.scale.setScalar(torchFlicker);
-      this.playerRig.torchLight.intensity = 10.5 * torchFlicker;
-      this.env.uTorchInt.value = 1.15 * torchFlicker;
-    } else {
-      this.playerRig.torchLight.intensity = 0;
-      this.env.uTorchInt.value = 0;
-    }
+    syncPlayerRigGear(this.playerRig, p, torchFlicker);
+    this.env.uTorchInt.value = torchOn
+      ? (p.lightGear === "lantern" ? 1.45 : 1.15) * torchFlicker
+      : 0;
 
     this.playerRig.root.position.set(p.x, p.y, p.z);
     this.playerRig.root.rotation.y = Math.atan2(
@@ -1101,43 +1590,136 @@ export class MistyRidgeScene {
       this.playerRig.bodyGroup.visible = false;
       this.playerRig.fpsViewmodel.visible = true;
 
-      this.playerRig.fpsAxePivot.position.set(
-        0.36 - swingArc * 0.12,
-        -0.34 - Math.abs(stride) * 0.025 + swingArc * 0.06,
-        -0.58 - swingArc * 0.14
-      );
-      this.playerRig.fpsAxePivot.rotation.set(
-        -swingArc * 1.15,
-        swingArc * 0.35,
-        swingArc * 0.3
-      );
-      this.playerRig.fpsTorchGroup.position.y = -0.36 + stride * 0.024;
+      if (p.isBlocking) {
+        if (hasShield) {
+          // Raise shield squarely into left-center defensive guard!
+          this.playerRig.fpsOffhandPivot.position.set(-0.15, -0.18, -0.44);
+          this.playerRig.fpsOffhandPivot.rotation.set(0.08, 0.35, -0.06);
+          this.playerRig.fpsAxePivot.position.set(0.4, -0.4, -0.58);
+          this.playerRig.fpsAxePivot.rotation.set(0.12, 0.1, -0.2);
+        } else {
+          // Cross-guard weapon horizontally across center view when blocking without shield
+          this.playerRig.fpsAxePivot.position.set(0.08, -0.2, -0.46);
+          this.playerRig.fpsAxePivot.rotation.set(-0.22, 0.45, 1.05);
+          this.playerRig.fpsOffhandPivot.position.set(-0.38, -0.4, -0.58);
+          this.playerRig.fpsOffhandPivot.rotation.set(0, 0, 0);
+        }
+      } else {
+        // Normal idle / Heavy Attack pull-back charge / Swing or Spear Thrust
+        const heavyBoost = p.swingIsHeavy ? 1.25 : 1.0;
+        if (isSpear) {
+          this.playerRig.fpsAxePivot.position.set(
+            0.34 - swingArc * 0.08,
+            -0.32 - Math.abs(stride) * 0.02 + chargeNorm * 0.04,
+            -0.54 + chargeNorm * 0.16 - swingArc * 0.38 * heavyBoost
+          );
+          this.playerRig.fpsAxePivot.rotation.set(
+            -swingArc * 0.15,
+            0,
+            0.06
+          );
+        } else {
+          this.playerRig.fpsAxePivot.position.set(
+            0.36 - swingArc * 0.14 + chargeNorm * 0.08,
+            -0.34 - Math.abs(stride) * 0.025 + swingArc * 0.06 + chargeNorm * 0.12,
+            -0.58 - swingArc * 0.16 * heavyBoost + chargeNorm * 0.08
+          );
+          this.playerRig.fpsAxePivot.rotation.set(
+            -swingArc * 1.22 * heavyBoost + chargeNorm * 0.58,
+            swingArc * 0.35,
+            swingArc * 0.32 - chargeNorm * 0.25
+          );
+        }
+        this.playerRig.fpsOffhandPivot.position.set(
+          -0.36,
+          -0.36 + stride * 0.024,
+          -0.56
+        );
+        this.playerRig.fpsOffhandPivot.rotation.set(0, 0, 0);
+      }
 
       const leftX = -Math.cos(p.yaw) * 0.45 + Math.sin(p.yaw) * 0.5;
       const leftZ = -Math.sin(p.yaw) * 0.45 - Math.cos(p.yaw) * 0.5;
-      this.playerRig.torchLight.position.set(
-        p.x + leftX,
-        pose.camY + 0.15,
-        p.z + leftZ
-      );
+      this.tmpTorchPos.set(p.x + leftX, pose.camY + 0.15, p.z + leftZ);
     } else {
       this.playerRig.bodyGroup.visible = true;
       this.playerRig.fpsViewmodel.visible = false;
 
       this.playerRig.leftLeg.rotation.x = stride * 0.55;
       this.playerRig.rightLeg.rotation.x = -stride * 0.55;
-      this.playerRig.tpsRightArm.rotation.x =
-        swingArc > 0 ? -1.45 * swingArc - 0.25 : -stride * 0.35;
-      this.playerRig.tpsLeftArm.rotation.x = torchOn ? -0.95 : stride * 0.35;
 
-      this.playerRig.torchLight.position.set(
+      if (p.isBlocking) {
+        // Clear TPS guard pose: Shield arm raised forward OR Weapon arm braced high!
+        this.playerRig.tpsLeftArm.rotation.x = hasShield ? -1.35 : -0.75;
+        this.playerRig.tpsRightArm.rotation.x = hasShield ? -0.45 : -1.25;
+      } else {
+        this.playerRig.tpsRightArm.rotation.x =
+          swingArc > 0
+            ? -1.52 * swingArc - 0.25
+            : chargeNorm > 0
+              ? -1.75 * chargeNorm - 0.2
+              : -stride * 0.35;
+        this.playerRig.tpsLeftArm.rotation.x = torchOn ? -0.95 : stride * 0.35;
+      }
+
+      this.tmpTorchPos.set(
         p.x - rightX * 0.4,
         p.y + 1.55,
         p.z - rightZ * 0.4
       );
     }
 
-    this.env.uTorchPos.value.copy(this.playerRig.torchLight.position);
+    this.env.uTorchPos.value.copy(this.tmpTorchPos);
+    this.updateDynamicLightPool(state, this.tmpTorchPos, torchOn);
+  }
+
+  /**
+   * Throttled Distant Prop Shadow Culling (> 45m, 0 allocations):
+   * Cuts distant rock/bush/structure shadow-map draw overhead on expanded 108m map.
+   */
+  private updatePropShadowCulling(state: WorldState, dt: number): void {
+    this.shadowCullAccum += dt;
+    if (this.shadowCullAccum < 0.65) return;
+    this.shadowCullAccum = 0;
+
+    const shadowsOn = GRAPHICS_PRESETS[this.graphicsQuality].shadowsEnabled;
+    const maxDistSq = PROP_SHADOW_CULL_DIST * PROP_SHADOW_CULL_DIST;
+    const px = state.player.x;
+    const pz = state.player.z;
+
+    for (const obj of this.rockVisuals.values()) {
+      if (!obj.visible) continue;
+      const dx = obj.position.x - px;
+      const dz = obj.position.z - pz;
+      const near = shadowsOn && dx * dx + dz * dz <= maxDistSq;
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = near;
+      }
+    }
+
+    for (const vis of this.bushVisuals.values()) {
+      const dx = vis.root.position.x - px;
+      const dz = vis.root.position.z - pz;
+      const near = shadowsOn && dx * dx + dz * dz <= maxDistSq;
+      const ch = vis.root.children;
+      for (let i = 0; i < ch.length; i++) {
+        if (ch[i] instanceof THREE.Mesh) {
+          ch[i].castShadow = near;
+        }
+      }
+    }
+
+    for (const mesh of this.structureVisuals.values()) {
+      const dx = mesh.position.x - px;
+      const dz = mesh.position.z - pz;
+      const near = shadowsOn && dx * dx + dz * dz <= maxDistSq;
+      const ch = mesh.children;
+      for (let i = 0; i < ch.length; i++) {
+        if (ch[i] instanceof THREE.Mesh) {
+          ch[i].castShadow = near;
+        }
+      }
+    }
   }
 
   public renderFrame(
@@ -1151,6 +1733,15 @@ export class MistyRidgeScene {
 
     this.updateAtmosphereAndFireUniforms(state);
     this.syncDynamicEntities(state);
+    this.summitBeacon.update(state.beacon, this.elapsed);
+    this.snowfall.update(
+      state.player.x,
+      state.player.y,
+      state.player.z,
+      state.player.nearShelter,
+      this.graphicsQuality
+    );
+    this.updatePropShadowCulling(state, dt);
     this.groundAndGrass.update(state);
     this.updatePlayerAndCamera(state, cameraMode, tpsCamDist, dt);
 
@@ -1158,7 +1749,7 @@ export class MistyRidgeScene {
       state.phase === "PLAYING" && state.player.hasTorch && state.player.torchLit;
     this.gpuParticles.update(
       state,
-      this.playerRig.torchLight.position,
+      this.tmpTorchPos,
       torchLit,
       this.elapsed,
       dt
@@ -1183,6 +1774,10 @@ export class MistyRidgeScene {
     this.renderer.setSize(w, h);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
+    this.bloomPass.setSize(
+      Math.max(1, Math.floor(w / 2)),
+      Math.max(1, Math.floor(h / 2))
+    );
   }
 
   public dispose(): void {
@@ -1197,6 +1792,30 @@ export class MistyRidgeScene {
     }
     this.treeBatches.clear();
 
+    if (this.fiberInstancedMesh) {
+      this.scene.remove(this.fiberInstancedMesh);
+      this.fiberInstancedMesh.dispose();
+      this.fiberInstancedMesh = null;
+    }
+    if (this.ironVeinInstancedMesh) {
+      this.scene.remove(this.ironVeinInstancedMesh);
+      this.ironVeinInstancedMesh.dispose();
+      this.ironVeinInstancedMesh = null;
+    }
+    if (this.frostCrystalInstancedMesh) {
+      this.scene.remove(this.frostCrystalInstancedMesh);
+      this.frostCrystalInstancedMesh.dispose();
+      this.frostCrystalInstancedMesh = null;
+    }
+
+    for (const pl of this.lightPool) {
+      this.scene.remove(pl);
+    }
+    this.lightPool.length = 0;
+
+    this.scene.remove(this.summitBeacon.root, this.snowfall.points);
+    this.summitBeacon.dispose();
+    this.snowfall.dispose();
     this.gpuParticles.dispose();
     this.groundAndGrass.dispose();
     this.sky.dispose();
@@ -1205,10 +1824,20 @@ export class MistyRidgeScene {
     this.skylineMat.dispose();
     this.bushCardsGeo.dispose();
     this.bushCardsMat.dispose();
+    this.fiberGeo.dispose();
+    this.fiberMat.dispose();
+    this.ironVeinGeo.dispose();
+    this.ironVeinMat.dispose();
+    this.frostCrystalGeo.dispose();
+    this.frostCrystalMat.dispose();
     this.berryMat.dispose();
     this.berryDarkMat.dispose();
     this.woodMat.dispose();
+    this.darkWoodMat.dispose();
     this.dropStoneMat.dispose();
+    this.darkStoneMat.dispose();
+    this.hideMat.dispose();
+    this.meatMat.dispose();
 
     this.bloomPass.dispose();
     this.outputPass.dispose();
@@ -1229,8 +1858,9 @@ export class MistyRidgeScene {
     this.bushVisuals.clear();
     this.dropVisuals.clear();
     this.campfireVisuals.clear();
-    this.fenceVisuals.clear();
+    this.structureVisuals.clear();
     this.monsterVisuals.clear();
+    this.blueprintGhosts.clear();
 
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
