@@ -1,5 +1,4 @@
 import {
-  FALLING_TREE_LENGTH,
   PLAYER_EYE_HEIGHT,
   TPS_CONVERGENCE_DIST,
   TPS_DESIRED_DIST,
@@ -45,7 +44,7 @@ export function getLookVector(yaw: number, pitch: number): [number, number, numb
 export function getFallingTreeFootprint(ft: FallingTreeAnim): FallingTreeFootprint {
   const p = Math.min(1, Math.max(0, ft.timer / ft.duration));
   const tiltAngle = p * p * (Math.PI * 0.48);
-  const horizReach = Math.sin(tiltAngle) * FALLING_TREE_LENGTH * ft.scale;
+  const horizReach = Math.sin(tiltAngle) * ft.height * ft.fallReachFactor;
   return {
     tiltAngle,
     startX: ft.x,
@@ -113,7 +112,10 @@ export function computeTpsSafeDistance(state: WorldState): number {
     for (let tIdx = 0; tIdx < state.trees.length; tIdx++) {
       const tr = state.trees[tIdx];
       if (!tr.alive) continue;
-      if (Math.hypot(sx - tr.x, sz - tr.z) < tr.trunkRadius + 0.42) {
+      if (
+        sy <= tr.y + tr.height * 0.92 &&
+        Math.hypot(sx - tr.x, sz - tr.z) < tr.trunkRadius + 0.48
+      ) {
         blocked = true;
         break;
       }

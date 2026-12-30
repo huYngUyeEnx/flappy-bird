@@ -31,16 +31,16 @@ export default function TitleOverlay({
       : 100;
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-between bg-gradient-to-b from-[#0b0e14]/76 via-[#0b0e14]/35 to-[#06080d]/95 p-4 sm:p-6">
-      {/* Bottom Dark Scrim Gradient so Controls & Hint stay sharp over moss terrain */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 h-[44vh] bg-gradient-to-t from-[#05070b]/96 via-[#070a10]/82 to-transparent" />
+    <div className="fixed inset-0 z-30 flex flex-col justify-between bg-gradient-to-b from-[#091320]/40 via-[#091320]/15 to-[#060a12]/85 p-4 sm:p-6">
+      {/* Focused Bottom Scrim Gradient so Controls & Hint stay sharp while letting the bright Ghibli sky shine */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 h-[36vh] bg-gradient-to-t from-[#05080f]/95 via-[#070b14]/70 to-transparent" />
 
       {/* Top Bar */}
       <div className="relative z-10 flex items-center justify-between">
         <Link
           to="/"
           onMouseDown={(e) => e.preventDefault()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-[#0d1016]/84 px-3 py-1.5 text-xs font-semibold text-zinc-200 backdrop-blur-md transition hover:border-zinc-500 hover:text-white"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-950/70 px-3 py-1.5 text-xs font-semibold text-zinc-100 shadow-sm backdrop-blur-md transition hover:border-white/30 hover:bg-zinc-900/85 hover:text-white"
         >
           <ArrowLeft weight="bold" className="h-3.5 w-3.5" />
           Portal
@@ -50,7 +50,7 @@ export default function TitleOverlay({
           type="button"
           onMouseDown={(e) => e.preventDefault()}
           onClick={onOpenSettings}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-[#0d1016]/84 px-3 py-1.5 text-xs font-semibold text-zinc-200 backdrop-blur-md transition hover:border-zinc-500 hover:text-white"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-950/70 px-3 py-1.5 text-xs font-semibold text-zinc-100 shadow-sm backdrop-blur-md transition hover:border-white/30 hover:bg-zinc-900/85 hover:text-white"
         >
           <GearSix weight="bold" className="h-4 w-4 text-amber-300" />
           Cài đặt ({cameraMode})
@@ -64,26 +64,26 @@ export default function TitleOverlay({
         transition={{ duration: 0.35, ease: "easeOut" }}
         className="relative z-10 mx-auto flex w-full max-w-xl flex-col items-center text-center"
       >
-        <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/35 bg-[#12151c]/84 px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-200 backdrop-blur-md">
+        <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/35 bg-zinc-950/75 px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-200 backdrop-blur-md">
           <TreeEvergreen weight="duotone" className="h-3.5 w-3.5 text-emerald-400" />
           <span>Sương Rừng · 3D Survival</span>
         </div>
 
-        <h1 className="mt-4 text-4xl font-black tracking-tight text-zinc-50 drop-shadow-[0_6px_26px_rgba(0,0,0,0.75)] sm:text-6xl">
+        <h1 className="mt-4 text-4xl font-black tracking-tight text-zinc-50 drop-shadow-[0_6px_28px_rgba(6,12,24,0.85)] sm:text-6xl">
           SƯƠNG RỪNG
         </h1>
-        <p className="mt-1 font-mono text-xs uppercase tracking-[0.28em] text-amber-300/90">
+        <p className="mt-1 font-mono text-xs font-semibold uppercase tracking-[0.28em] text-amber-200 drop-shadow-[0_2px_10px_rgba(6,12,24,0.9)]">
           MISTY RIDGE
         </p>
 
-        <p className="mt-3 max-w-md text-sm leading-relaxed text-zinc-200/95 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]">
+        <p className="mt-3 max-w-md rounded-xl border border-white/10 bg-zinc-950/55 px-4 py-2 text-sm leading-relaxed text-zinc-100 backdrop-blur-sm drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
           Sinh tồn vô tận trên sườn đồi rừng thông sương mù nhìn xuống chân trời
           đô thị. Chặt gỗ dựng Lửa trại trước khi đêm xuống và giữ vững phòng
           tuyến trước bóng tối.
         </p>
 
         {bestNights > 0 && (
-          <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/14 px-4 py-1.5 text-xs font-semibold text-amber-200 backdrop-blur-md">
+          <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-950/65 px-4 py-1.5 text-xs font-semibold text-amber-200 backdrop-blur-md">
             <Trophy weight="fill" className="h-4 w-4 text-amber-300" />
             <span>Kỷ lục cá nhân: {bestNights} đêm sống sót</span>
           </div>
@@ -108,7 +108,7 @@ export default function TitleOverlay({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.18 }}
-              className="mt-3 flex w-full max-w-xs flex-col items-center gap-1.5 rounded-xl border border-zinc-800/90 bg-[#090b10]/86 px-3.5 py-2 backdrop-blur-md"
+              className="mt-3 flex w-full max-w-xs flex-col items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-950/80 px-3.5 py-2 backdrop-blur-md"
             >
               <div className="flex w-full items-center justify-between text-[10px] font-mono text-zinc-300">
                 <span className="inline-flex items-center gap-1.5">

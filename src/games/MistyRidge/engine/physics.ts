@@ -10,7 +10,6 @@ import {
   STAMINA_REGEN_IDLE,
   STAMINA_REGEN_WALK,
   STAMINA_SPRINT_DRAIN,
-  WOOD_PER_TREE,
   WORLD_RADIUS,
 } from "../constants";
 import type { SurvivalEvent, SurvivalInput, WorldState } from "../types";
@@ -208,16 +207,26 @@ export function stepFallingTreesAndDrops(
 ): void {
   const p = state.player;
 
-  // Falling Trees Animation -> Spawn Scattered Wood Logs on Ground
+  // Falling Trees Animation -> Spawn Scattered Wood Logs evenly along fallen trunk length
   for (let i = state.fallingTrees.length - 1; i >= 0; i--) {
     const ft = state.fallingTrees[i];
     ft.timer += dt;
     if (ft.timer >= ft.duration) {
-      for (let k = 0; k < WOOD_PER_TREE; k++) {
-        const offsetAlong = 1.4 + k * 1.15;
-        const sideJitter = (nextStateRand(state) - 0.5) * 0.9;
-        const dx = ft.x + ft.fallDirX * offsetAlong - ft.fallDirZ * sideJitter;
-        const dz = ft.z + ft.fallDirZ * offsetAlong + ft.fallDirX * sideJitter;
+      const dropCount = Math.max(1, ft.woodYield);
+      const trunkSpan = Math.max(2.2, ft.height * ft.fallReachFactor * 0.85);
+      const maxDropR = WORLD_RADIUS - 2.2;
+      for (let k = 0; k < dropCount; k++) {
+        const tFrac = dropCount === 1 ? 0.5 : k / (dropCount - 1);
+        const offsetAlong = 1.2 + tFrac * trunkSpan;
+        const sideBase = (k % 2 === 0 ? 1 : -1) * 0.34;
+        const sideJitter = sideBase + (nextStateRand(state) - 0.5) * 0.65;
+        let dx = ft.x + ft.fallDirX * offsetAlong - ft.fallDirZ * sideJitter;
+        let dz = ft.z + ft.fallDirZ * offsetAlong + ft.fallDirX * sideJitter;
+        const dropDist = Math.hypot(dx, dz);
+        if (dropDist > maxDropR) {
+          dx = (dx / dropDist) * maxDropR;
+          dz = (dz / dropDist) * maxDropR;
+        }
         state.drops.push({
           id: allocEntityId(state, "drop"),
           kind: "WOOD",
@@ -225,9 +234,9 @@ export function stepFallingTreesAndDrops(
           x: dx,
           y: getGroundHeight(dx, dz) + 0.65,
           z: dz,
-          vx: (nextStateRand(state) - 0.5) * 1.6,
-          vy: 2.2 + nextStateRand(state) * 1.2,
-          vz: (nextStateRand(state) - 0.5) * 1.6,
+          vx: (nextStateRand(state) - 0.5) * 1.8,
+          vy: 2.1 + nextStateRand(state) * 1.3,
+          vz: (nextStateRand(state) - 0.5) * 1.8,
           age: 0,
         });
       }

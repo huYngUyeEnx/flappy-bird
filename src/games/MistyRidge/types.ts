@@ -18,6 +18,13 @@ export type PlacementKind = "CAMPFIRE" | "FENCE";
 
 export type DropKind = "WOOD" | "STONE" | "BERRY";
 
+export type TreeKind =
+  | "sapling_short"
+  | "pine_tall"
+  | "broadleaf_round"
+  | "oak_wide"
+  | "ancient_giant";
+
 export type MonsterAIState =
   | "PATROL"
   | "CHASE"
@@ -28,25 +35,38 @@ export type MonsterAIState =
 export interface TreeNode {
   id: string;
   instanceIndex: number;
+  kind: TreeKind;
   x: number;
   y: number;
   z: number;
+  height: number;
   trunkRadius: number;
   scale: number;
   yaw: number;
+  leanX: number;
+  leanZ: number;
+  seedOffset: number;
   hp: number;
   maxHp: number;
+  woodYield: number;
+  fallReachFactor: number;
   alive: boolean;
 }
 
 export interface FallingTreeAnim {
   id: string;
+  kind: TreeKind;
   x: number;
   y: number;
   z: number;
+  height: number;
   trunkRadius: number;
   scale: number;
   yaw: number;
+  leanX: number;
+  leanZ: number;
+  woodYield: number;
+  fallReachFactor: number;
   fallDirX: number;
   fallDirZ: number;
   timer: number;

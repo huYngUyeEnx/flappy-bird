@@ -3,10 +3,12 @@ import {
   INITIAL_BERRY_BUSH_COUNT,
   INITIAL_ROCK_COUNT,
   INITIAL_TREE_COUNT,
+  TREE_ARCHETYPES,
+  TREE_KIND_ORDER,
   TREE_MAX_HP,
   WORLD_RADIUS,
 } from "../constants";
-import type { BerryBushNode, RockNode, TreeNode } from "../types";
+import type { BerryBushNode, RockNode, TreeKind, TreeNode } from "../types";
 
 /**
  * Deterministic PRNG (Mulberry32) so both offline & future online peers
@@ -65,66 +67,159 @@ export function generateWorldNodes(seed: number): GeneratedWorldNodes {
   const rocks: RockNode[] = [];
   const berryBushes: BerryBushNode[] = [];
 
-  const isFarEnoughFromTrees = (x: number, z: number, minDist: number): boolean => {
+  const isFarEnoughFromTrees = (
+    x: number,
+    z: number,
+    candidateRadius: number,
+    extraPad: number
+  ): boolean => {
     for (let i = 0; i < trees.length; i++) {
-      if (Math.hypot(x - trees[i].x, z - trees[i].z) < minDist) return false;
+      const t = trees[i];
+      const pad = (extraPad + TREE_ARCHETYPES[t.kind].minSpacingPad) * 0.5;
+      const minDist = candidateRadius + t.trunkRadius + pad;
+      if (Math.hypot(x - t.x, z - t.z) < minDist) return false;
     }
     return true;
   };
 
-  // Place 3 guaranteed starter pine trees right around the clearing edge (10m..14m)
-  // so the player immediately sees choppable trees within the first 5 seconds!
-  const starterAngles = [-0.65, 0.55, 2.35];
-  for (let i = 0; i < starterAngles.length; i++) {
-    const angle = starterAngles[i];
-    const dist = 10.2 + rng() * 2.5;
+  const isFarFromTreeTrunksForProp = (
+    x: number,
+    z: number,
+    propClearance: number
+  ): boolean => {
+    for (let i = 0; i < trees.length; i++) {
+      const t = trees[i];
+      if (Math.hypot(x - t.x, z - t.z) < t.trunkRadius + propClearance) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const buildTreeNode = (
+    kind: TreeKind,
+    x: number,
+    z: number,
+    index: number
+  ): TreeNode => {
+    const spec = TREE_ARCHETYPES[kind];
+    const sizeT = rng();
+    const height = spec.minHeight + sizeT * (spec.maxHeight - spec.minHeight);
+    const girthT = Math.min(1, Math.max(0, sizeT + (rng() - 0.5) * 0.24));
+    const trunkRadius =
+      spec.minTrunkRadius + girthT * (spec.maxTrunkRadius - spec.minTrunkRadius);
+    const maxHp = Math.max(2, Math.round(TREE_MAX_HP * spec.hpMultiplier));
+    const leanX = (rng() - 0.5) * 2 * spec.maxLeanRad;
+    const leanZ = (rng() - 0.5) * 2 * spec.maxLeanRad;
+
+    return {
+      id: `tree-${String(index).padStart(3, "0")}`,
+      instanceIndex: index,
+      kind,
+      x,
+      y: getGroundHeight(x, z),
+      z,
+      height,
+      trunkRadius,
+      scale: height / spec.baseHeight,
+      yaw: rng() * Math.PI * 2,
+      leanX,
+      leanZ,
+      seedOffset: Math.floor(rng() * 100000),
+      hp: maxHp,
+      maxHp,
+      woodYield: spec.woodYield,
+      fallReachFactor: spec.fallReachFactor,
+      alive: true,
+    };
+  };
+
+  // Place 3 guaranteed starter trees right around the clearing edge (10m..13m)
+  // mixing 3 distinct accessible silhouettes without placing giants inside the 18m safe ring
+  const starterSpecs: ReadonlyArray<{ angle: number; kind: TreeKind }> = [
+    { angle: -0.72, kind: "pine_tall" },
+    { angle: 0.64, kind: "broadleaf_round" },
+    { angle: 2.35, kind: "sapling_short" },
+  ];
+  const countsByKind: Record<TreeKind, number> = {
+    sapling_short: 0,
+    pine_tall: 0,
+    broadleaf_round: 0,
+    oak_wide: 0,
+    ancient_giant: 0,
+  };
+  for (let i = 0; i < starterSpecs.length; i++) {
+    const { angle, kind } = starterSpecs[i];
+    const dist = 10.6 + rng() * 2.4;
     const x = Math.sin(angle) * dist;
     const z = -Math.cos(angle) * dist;
-    const scale = 0.92 + rng() * 0.28;
-    trees.push({
-      id: `tree-${String(trees.length).padStart(3, "0")}`,
-      instanceIndex: trees.length,
-      x,
-      y: getGroundHeight(x, z),
-      z,
-      trunkRadius: 0.34 * scale,
-      scale,
-      yaw: rng() * Math.PI * 2,
-      hp: TREE_MAX_HP,
-      maxHp: TREE_MAX_HP,
-      alive: true,
-    });
+    trees.push(buildTreeNode(kind, x, z, trees.length));
+    countsByKind[kind] += 1;
   }
 
-  // Distribute remaining pine forest deterministically up to WORLD_RADIUS - 4m
-  let attempts = 0;
-  while (trees.length < INITIAL_TREE_COUNT && attempts < 2200) {
-    attempts++;
-    const angle = rng() * Math.PI * 2;
-    const radialNorm = Math.sqrt(rng());
-    const radius =
-      CLEARING_RADIUS + 1.4 + radialNorm * (WORLD_RADIUS - CLEARING_RADIUS - 5.2);
-    const x = Math.cos(angle) * radius;
-    const z = Math.sin(angle) * radius;
+  // Compute exact deterministic quotas from TREE_ARCHETYPES weights (22% / 32% / 22% / 14% / 10%)
+  // and place largest crowns FIRST so ancient giants & wide oaks are never starved by small trees!
+  const targetByKind: Record<TreeKind, number> = {
+    sapling_short: 0,
+    pine_tall: 0,
+    broadleaf_round: 0,
+    oak_wide: 0,
+    ancient_giant: 0,
+  };
+  let allocated = 0;
+  for (let i = TREE_KIND_ORDER.length - 1; i >= 1; i--) {
+    const k = TREE_KIND_ORDER[i];
+    const q = Math.round(INITIAL_TREE_COUNT * TREE_ARCHETYPES[k].weight);
+    targetByKind[k] = q;
+    allocated += q;
+  }
+  targetByKind.sapling_short = Math.max(0, INITIAL_TREE_COUNT - allocated);
 
-    // Leave a narrow scenic overlook corridor directly north (-Z) toward the skyline
-    if (z < -6 && Math.abs(x) < 4.5 && Math.abs(z) < 28) continue;
-    if (!isFarEnoughFromTrees(x, z, 3.6)) continue;
+  const placementOrder: readonly TreeKind[] = [
+    "ancient_giant",
+    "oak_wide",
+    "broadleaf_round",
+    "pine_tall",
+    "sapling_short",
+  ];
 
-    const scale = 0.8 + rng() * 0.55;
-    trees.push({
-      id: `tree-${String(trees.length).padStart(3, "0")}`,
-      instanceIndex: trees.length,
-      x,
-      y: getGroundHeight(x, z),
-      z,
-      trunkRadius: 0.34 * scale,
-      scale,
-      yaw: rng() * Math.PI * 2,
-      hp: TREE_MAX_HP,
-      maxHp: TREE_MAX_HP,
-      alive: true,
-    });
+  for (let pIdx = 0; pIdx < placementOrder.length; pIdx++) {
+    const kind = placementOrder[pIdx];
+    const spec = TREE_ARCHETYPES[kind];
+    const goal = targetByKind[kind];
+    const minRadius = Math.max(CLEARING_RADIUS + 1.4, spec.minDistFromSpawn);
+    const maxRadius = WORLD_RADIUS - (kind === "ancient_giant" ? 5.8 : 4.2);
+    const minR2 = minRadius * minRadius;
+    const maxR2 = maxRadius * maxRadius;
+    const estRadius = (spec.minTrunkRadius + spec.maxTrunkRadius) * 0.5;
+
+    let attempts = 0;
+    while (
+      countsByKind[kind] < goal &&
+      trees.length < INITIAL_TREE_COUNT &&
+      attempts < 1200
+    ) {
+      attempts++;
+      const radius = Math.sqrt(minR2 + rng() * (maxR2 - minR2));
+      const angle = rng() * Math.PI * 2;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+
+      // Keep clean scenic sightline corridor north (-Z) from Title camera to Hanoi skyline
+      if (z < -5 && Math.abs(x) < 4.8 && Math.abs(z) < 28) continue;
+      if (
+        (kind === "ancient_giant" || kind === "oak_wide") &&
+        z < -6 &&
+        Math.abs(x) < 8.5 + Math.max(0, -z - 12) * 0.22
+      ) {
+        continue;
+      }
+
+      if (!isFarEnoughFromTrees(x, z, estRadius, spec.minSpacingPad)) continue;
+
+      trees.push(buildTreeNode(kind, x, z, trees.length));
+      countsByKind[kind] += 1;
+    }
   }
 
   // Starter rocks near clearing so player can craft first Campfire within 60s
@@ -145,14 +240,14 @@ export function generateWorldNodes(seed: number): GeneratedWorldNodes {
     });
   }
 
-  attempts = 0;
-  while (rocks.length < INITIAL_ROCK_COUNT && attempts < 900) {
-    attempts++;
+  let rockAttempts = 0;
+  while (rocks.length < INITIAL_ROCK_COUNT && rockAttempts < 900) {
+    rockAttempts++;
     const angle = rng() * Math.PI * 2;
     const radius = 8 + Math.sqrt(rng()) * (WORLD_RADIUS - 13);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
-    if (!isFarEnoughFromTrees(x, z, 2.0)) continue;
+    if (!isFarFromTreeTrunksForProp(x, z, 1.75)) continue;
 
     rocks.push({
       id: `rock-${String(rocks.length).padStart(3, "0")}`,
@@ -183,14 +278,14 @@ export function generateWorldNodes(seed: number): GeneratedWorldNodes {
     });
   }
 
-  attempts = 0;
-  while (berryBushes.length < INITIAL_BERRY_BUSH_COUNT && attempts < 800) {
-    attempts++;
+  let bushAttempts = 0;
+  while (berryBushes.length < INITIAL_BERRY_BUSH_COUNT && bushAttempts < 800) {
+    bushAttempts++;
     const angle = rng() * Math.PI * 2;
     const radius = 9 + Math.sqrt(rng()) * (WORLD_RADIUS - 14);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
-    if (!isFarEnoughFromTrees(x, z, 2.1)) continue;
+    if (!isFarFromTreeTrunksForProp(x, z, 1.85)) continue;
 
     berryBushes.push({
       id: `bush-${String(berryBushes.length).padStart(3, "0")}`,

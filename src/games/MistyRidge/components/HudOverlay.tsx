@@ -66,10 +66,10 @@ export default function HudOverlay({
         {/* Left: Day / Night Clock + Record */}
         <div className="flex flex-wrap items-center gap-2">
           <div
-            className={`flex items-center gap-2 rounded-xl border px-3 py-2 backdrop-blur-md ${
+            className={`flex items-center gap-2 rounded-xl border px-3 py-2 shadow-sm backdrop-blur-md ${
               snapshot.isNight
-                ? "border-sky-400/35 bg-[#0c1424]/82 text-sky-100"
-                : "border-amber-300/35 bg-[#191512]/80 text-amber-100"
+                ? "border-sky-400/35 bg-zinc-950/75 text-sky-100"
+                : "border-amber-300/35 bg-zinc-950/75 text-amber-100"
             }`}
           >
             {snapshot.isNight ? (
@@ -92,9 +92,9 @@ export default function HudOverlay({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 rounded-xl border border-zinc-700/75 bg-[#0c0e13]/78 px-3 py-2 text-xs backdrop-blur-md">
+          <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-950/65 px-3 py-2 text-xs shadow-sm backdrop-blur-md">
             <Trophy weight="fill" className="h-3.5 w-3.5 text-amber-300" />
-            <span className="text-zinc-400">Kỷ lục:</span>
+            <span className="text-zinc-300">Kỷ lục:</span>
             <span className="font-mono font-bold tabular-nums text-zinc-100">
               {snapshot.bestNights} đêm
             </span>
@@ -103,21 +103,21 @@ export default function HudOverlay({
 
         {/* Right: Camera pill + Craft & Settings quick triggers */}
         <div className="pointer-events-auto flex items-center gap-1.5">
-          <div className="hidden items-center gap-1.5 rounded-lg border border-zinc-700/75 bg-[#0c0e13]/80 px-2.5 py-1.5 font-mono text-[11px] text-zinc-300 backdrop-blur-md sm:flex">
-            <Camera className="h-3.5 w-3.5 text-zinc-400" />
+          <div className="hidden items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-950/65 px-2.5 py-1.5 font-mono text-[11px] text-zinc-100 shadow-sm backdrop-blur-md sm:flex">
+            <Camera className="h-3.5 w-3.5 text-zinc-300" />
             <span>{cameraMode}</span>
-            <span className="text-zinc-500">[V]</span>
+            <span className="text-zinc-400">[V]</span>
           </div>
 
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={onOpenCraft}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700/80 bg-[#0c0e13]/82 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 backdrop-blur-md transition hover:border-zinc-500 hover:bg-zinc-900"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-950/65 px-2.5 py-1.5 text-xs font-semibold text-zinc-100 shadow-sm backdrop-blur-md transition hover:border-white/30 hover:bg-zinc-900/85"
           >
             <Backpack weight="duotone" className="h-4 w-4 text-amber-300" />
             <span className="hidden sm:inline">Chế tạo</span>
-            <kbd className="rounded bg-zinc-800 px-1 font-mono text-[10px] text-zinc-400">
+            <kbd className="rounded bg-zinc-800/90 px-1 font-mono text-[10px] text-zinc-300">
               B
             </kbd>
           </button>
@@ -127,7 +127,7 @@ export default function HudOverlay({
             onMouseDown={(e) => e.preventDefault()}
             onClick={onOpenSettings}
             title="Cài đặt"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-700/80 bg-[#0c0e13]/82 text-zinc-300 backdrop-blur-md transition hover:border-zinc-500 hover:bg-zinc-900 hover:text-white"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-zinc-950/65 text-zinc-100 shadow-sm backdrop-blur-md transition hover:border-white/30 hover:bg-zinc-900/85 hover:text-white"
           >
             <GearSix weight="bold" className="h-4 w-4" />
           </button>
@@ -144,7 +144,7 @@ export default function HudOverlay({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.22 }}
-              className="rounded-xl border border-zinc-700/80 bg-[#0c0e14]/86 px-4 py-2 text-center text-xs font-semibold text-zinc-100 shadow-lg backdrop-blur-md sm:text-sm"
+              className="rounded-xl border border-white/15 bg-zinc-950/80 px-4 py-2 text-center text-xs font-semibold text-zinc-100 shadow-lg backdrop-blur-md sm:text-sm"
             >
               {toastBanner}
             </motion.div>
@@ -163,7 +163,7 @@ export default function HudOverlay({
         />
 
         {snapshot.crosshairPrompt && (
-          <div className="mt-4 flex flex-col items-center gap-1 rounded-lg border border-zinc-700/80 bg-[#0b0d12]/84 px-3 py-1.5 text-center backdrop-blur-sm">
+          <div className="mt-4 flex flex-col items-center gap-1 rounded-lg border border-white/15 bg-zinc-950/80 px-3 py-1.5 text-center shadow-md backdrop-blur-sm">
             <span
               className={`text-xs font-bold ${
                 snapshot.placementMode && !snapshot.blueprintValid
@@ -185,7 +185,7 @@ export default function HudOverlay({
       {/* BOTTOM BAR: 3 Survival Vitals + 3 Resources & Active Tools */}
       <div className="relative z-20 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         {/* Bottom-Left: 3 Survival Bars (HP, Stamina, Warmth) */}
-        <div className="w-full max-w-[260px] space-y-2 rounded-xl border border-zinc-800/90 bg-[#0c0e13]/82 p-3 backdrop-blur-md">
+        <div className="w-full max-w-[260px] space-y-2 rounded-xl border border-white/15 bg-zinc-950/75 p-3 shadow-md backdrop-blur-md">
           {/* HP */}
           <div className="flex items-center gap-2">
             <Heart weight="fill" className="h-3.5 w-3.5 shrink-0 text-red-400" />
@@ -248,18 +248,18 @@ export default function HudOverlay({
         {/* Bottom-Right: Equipped Tools & 3 Resource Chips */}
         <div className="flex flex-wrap items-center gap-2">
           {/* Hatchet (always equipped) */}
-          <div className="flex items-center gap-1.5 rounded-xl border border-zinc-700/80 bg-[#0c0e13]/82 px-2.5 py-2 text-xs backdrop-blur-md">
-            <Axe weight="duotone" className="h-4 w-4 text-zinc-200" />
-            <span className="font-semibold text-zinc-200">Rìu</span>
+          <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-950/75 px-2.5 py-2 text-xs shadow-md backdrop-blur-md">
+            <Axe weight="duotone" className="h-4 w-4 text-zinc-100" />
+            <span className="font-semibold text-zinc-100">Rìu</span>
           </div>
 
           {/* Hand Torch Status */}
           {snapshot.hasTorch && (
             <div
-              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs backdrop-blur-md ${
+              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs shadow-md backdrop-blur-md ${
                 snapshot.torchLit
-                  ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
-                  : "border-zinc-700/80 bg-[#0c0e13]/82 text-zinc-400"
+                  ? "border-amber-400/60 bg-amber-950/75 text-amber-200"
+                  : "border-white/15 bg-zinc-950/75 text-zinc-300"
               }`}
             >
               <Flame
@@ -269,14 +269,14 @@ export default function HudOverlay({
               <span className="font-semibold">
                 {snapshot.torchLit ? "Đuốc bật" : "Đuốc tắt"}
               </span>
-              <kbd className="rounded bg-zinc-800 px-1 font-mono text-[10px] text-zinc-300">
+              <kbd className="rounded bg-zinc-800/90 px-1 font-mono text-[10px] text-zinc-200">
                 F
               </kbd>
             </div>
           )}
 
           {/* Resources: Wood, Stone, Berries */}
-          <div className="flex items-center gap-3 rounded-xl border border-zinc-800/90 bg-[#0c0e13]/84 px-3.5 py-2 text-xs backdrop-blur-md">
+          <div className="flex items-center gap-3 rounded-xl border border-white/15 bg-zinc-950/75 px-3.5 py-2 text-xs shadow-md backdrop-blur-md">
             <div className="flex items-center gap-1.5" title="Gỗ">
               <TreeEvergreen
                 weight="duotone"
@@ -286,14 +286,14 @@ export default function HudOverlay({
                 {snapshot.wood}
               </span>
             </div>
-            <span className="text-zinc-700">|</span>
+            <span className="text-zinc-600">|</span>
             <div className="flex items-center gap-1.5" title="Đá">
-              <Cube weight="duotone" className="h-4 w-4 text-zinc-400" />
+              <Cube weight="duotone" className="h-4 w-4 text-zinc-300" />
               <span className="font-mono font-bold tabular-nums text-zinc-100">
                 {snapshot.stone}
               </span>
             </div>
-            <span className="text-zinc-700">|</span>
+            <span className="text-zinc-600">|</span>
             <div
               className="flex items-center gap-1.5"
               title="Quả mọng — Bấm Q ăn hồi +25 Máu"
@@ -302,7 +302,7 @@ export default function HudOverlay({
               <span className="font-mono font-bold tabular-nums text-zinc-100">
                 {snapshot.berries}
               </span>
-              <kbd className="rounded bg-zinc-800 px-1 font-mono text-[10px] text-zinc-400">
+              <kbd className="rounded bg-zinc-800/90 px-1 font-mono text-[10px] text-zinc-300">
                 Q
               </kbd>
             </div>

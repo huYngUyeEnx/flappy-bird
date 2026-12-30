@@ -4,6 +4,7 @@ import type {
   GraphicsQuality,
   SurvivalInput,
   SurvivalSettings,
+  TreeKind,
 } from "./types";
 
 // ============================================================================
@@ -61,14 +62,145 @@ export const INTERACT_RANGE = 3.6;
 export const INTERACT_COOLDOWN = 0.12;
 export const DROP_MAGNET_RANGE = 1.85;
 
-export const TREE_MAX_HP = 4; // 4 swings to fell a pine tree
+export const TREE_MAX_HP = 4; // Base swings for standard pine_tall
 export const TREE_FALL_DURATION = 1.2;
-export const FALLING_TREE_LENGTH = 4.5; // Approximate collision reach of a scale-1 fallen trunk
-export const WOOD_PER_TREE = 3;
+export const FALLING_TREE_LENGTH = 4.5; // Legacy fallback reach
+export const WOOD_PER_TREE = 3; // Base wood yield for standard pine_tall
 export const STONE_PER_ROCK = 2;
 export const BERRIES_PER_BUSH = 2;
 export const BERRY_REGROW_SECONDS = 165;
 export const BERRY_HEAL_AMOUNT = 25;
+
+// ============================================================================
+// 5 Deterministic Tree Archetypes (1-to-1 Synced Between Engine & Painterly Scene)
+// ============================================================================
+
+export interface TreeArchetypeSpec {
+  kind: TreeKind;
+  label: string;
+  weight: number;
+  /** Reference prototype mesh height (m) for scaleY = height / baseHeight */
+  baseHeight: number;
+  /** Reference prototype trunk radius (m) for scaleXZ = trunkRadius / baseTrunkRadius */
+  baseTrunkRadius: number;
+  minHeight: number;
+  maxHeight: number;
+  minTrunkRadius: number;
+  maxTrunkRadius: number;
+  hpMultiplier: number;
+  woodYield: number;
+  /** Portion of full tree height forming ground collision reach while toppling */
+  fallReachFactor: number;
+  /** Extra trunk-to-trunk spacing pad (m) accounting for crown breadth */
+  minSpacingPad: number;
+  /** Minimum radial distance from spawn clearing center (m) */
+  minDistFromSpawn: number;
+  /** Max subtle natural lean angle (rad) */
+  maxLeanRad: number;
+  /** Alpha-cutout rosette leaf card count per tree across graphics presets */
+  cardsByQuality: Readonly<Record<GraphicsQuality, number>>;
+}
+
+export const TREE_KIND_ORDER: readonly TreeKind[] = [
+  "sapling_short",
+  "pine_tall",
+  "broadleaf_round",
+  "oak_wide",
+  "ancient_giant",
+];
+
+export const TREE_ARCHETYPES: Readonly<Record<TreeKind, TreeArchetypeSpec>> = {
+  sapling_short: {
+    kind: "sapling_short",
+    label: "Cây non",
+    weight: 0.22,
+    baseHeight: 4.4,
+    baseTrunkRadius: 0.22,
+    minHeight: 3.5,
+    maxHeight: 5.2,
+    minTrunkRadius: 0.18,
+    maxTrunkRadius: 0.27,
+    hpMultiplier: 0.75,
+    woodYield: 2,
+    fallReachFactor: 0.72,
+    minSpacingPad: 2.35,
+    minDistFromSpawn: 10.0,
+    maxLeanRad: 0.055,
+    cardsByQuality: { low: 30, medium: 48, high: 72 },
+  },
+  pine_tall: {
+    kind: "pine_tall",
+    label: "Cây thông",
+    weight: 0.32,
+    baseHeight: 9.2,
+    baseTrunkRadius: 0.34,
+    minHeight: 7.6,
+    maxHeight: 11.2,
+    minTrunkRadius: 0.28,
+    maxTrunkRadius: 0.42,
+    hpMultiplier: 1.0,
+    woodYield: 3,
+    fallReachFactor: 0.64,
+    minSpacingPad: 3.05,
+    minDistFromSpawn: 10.0,
+    maxLeanRad: 0.032,
+    cardsByQuality: { low: 70, medium: 115, high: 170 },
+  },
+  broadleaf_round: {
+    kind: "broadleaf_round",
+    label: "Cây tán tròn",
+    weight: 0.22,
+    baseHeight: 8.2,
+    baseTrunkRadius: 0.4,
+    minHeight: 6.8,
+    maxHeight: 9.8,
+    minTrunkRadius: 0.33,
+    maxTrunkRadius: 0.49,
+    hpMultiplier: 1.25,
+    woodYield: 4,
+    fallReachFactor: 0.66,
+    minSpacingPad: 3.45,
+    minDistFromSpawn: 11.5,
+    maxLeanRad: 0.045,
+    cardsByQuality: { low: 85, medium: 140, high: 210 },
+  },
+  oak_wide: {
+    kind: "oak_wide",
+    label: "Cây sồi tán rộng",
+    weight: 0.14,
+    baseHeight: 10.8,
+    baseTrunkRadius: 0.66,
+    minHeight: 9.4,
+    maxHeight: 12.6,
+    minTrunkRadius: 0.56,
+    maxTrunkRadius: 0.78,
+    hpMultiplier: 1.75,
+    woodYield: 6,
+    fallReachFactor: 0.68,
+    minSpacingPad: 4.55,
+    minDistFromSpawn: 18.5,
+    maxLeanRad: 0.038,
+    cardsByQuality: { low: 110, medium: 180, high: 260 },
+  },
+  ancient_giant: {
+    kind: "ancient_giant",
+    label: "Cây cổ thụ",
+    weight: 0.1,
+    baseHeight: 17.5,
+    baseTrunkRadius: 0.92,
+    minHeight: 15.2,
+    maxHeight: 20.5,
+    minTrunkRadius: 0.78,
+    maxTrunkRadius: 1.1,
+    hpMultiplier: 2.5,
+    woodYield: 9,
+    fallReachFactor: 0.62,
+    minSpacingPad: 5.5,
+    minDistFromSpawn: 20.0,
+    maxLeanRad: 0.022,
+    cardsByQuality: { low: 130, medium: 210, high: 300 },
+  },
+};
 
 // ============================================================================
 // Crafting Recipes & Structures (MVP: Campfire, Hand Torch, Wooden Fence)
@@ -177,6 +309,9 @@ export interface GraphicsPresetConfig {
   bloomThreshold: number;
   particleScale: number;
   dustCount: number;
+  foliageCardsPerTree: number;
+  grassBlades: number;
+  floraScale: number;
 }
 
 export const GRAPHICS_PRESETS: Readonly<
@@ -184,7 +319,7 @@ export const GRAPHICS_PRESETS: Readonly<
 > = {
   low: {
     label: "Thấp",
-    summary: "Tắt bóng & Bloom · Mượt nhất trên máy yếu",
+    summary: "Tắt bóng & Bloom · 2.000 cỏ · 5 dáng cây (nhẹ)",
     maxPixelRatio: 1.0,
     shadowsEnabled: false,
     shadowMapSize: 512,
@@ -192,34 +327,43 @@ export const GRAPHICS_PRESETS: Readonly<
     bloomStrength: 0,
     bloomRadius: 0,
     bloomThreshold: 1.5,
-    particleScale: 0.35,
-    dustCount: 0,
+    particleScale: 0.4,
+    dustCount: 28,
+    foliageCardsPerTree: 85,
+    grassBlades: 2000,
+    floraScale: 0.4,
   },
   medium: {
     label: "Vừa",
-    summary: "Bóng 1024 · Bloom dịu · Cân bằng cho laptop",
+    summary: "Bóng 1024 · Bloom dịu · 5.500 cỏ · 5 dáng cây",
     maxPixelRatio: 1.5,
     shadowsEnabled: true,
     shadowMapSize: 1024,
     bloomEnabled: true,
     bloomStrength: 0.28,
-    bloomRadius: 0.4,
+    bloomRadius: 0.42,
     bloomThreshold: 1.12,
-    particleScale: 0.7,
-    dustCount: 72,
+    particleScale: 0.72,
+    dustCount: 68,
+    foliageCardsPerTree: 145,
+    grassBlades: 5500,
+    floraScale: 0.75,
   },
   high: {
     label: "Cao",
-    summary: "Bóng 2048 · Bloom đầy đủ · Hạt sương & tàn lửa",
+    summary: "Bóng 2048 · Bloom + 11.000 cỏ · 5 dáng cây dày",
     maxPixelRatio: 2.0,
     shadowsEnabled: true,
     shadowMapSize: 2048,
     bloomEnabled: true,
-    bloomStrength: 0.46,
-    bloomRadius: 0.52,
-    bloomThreshold: 1.05,
+    bloomStrength: 0.42,
+    bloomRadius: 0.5,
+    bloomThreshold: 1.08,
     particleScale: 1.0,
-    dustCount: 136,
+    dustCount: 118,
+    foliageCardsPerTree: 220,
+    grassBlades: 11000,
+    floraScale: 1.0,
   },
 };
 

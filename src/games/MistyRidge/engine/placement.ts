@@ -176,7 +176,7 @@ export function computeBlueprintPreview(
       if (!t.alive) continue;
       if (Math.hypot(bx - t.x, bz - t.z) < t.trunkRadius + minTreeClear) {
         valid = false;
-        reason = "Vướng thân cây thông";
+        reason = "Vướng thân cây";
         break;
       }
     }

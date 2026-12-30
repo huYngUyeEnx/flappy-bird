@@ -9,6 +9,7 @@ import {
   PLAYER_EYE_HEIGHT,
   RECIPES,
   STONE_PER_ROCK,
+  TREE_ARCHETYPES,
   TREE_FALL_DURATION,
 } from "../constants";
 import type {
@@ -16,6 +17,7 @@ import type {
   PlayerState,
   StructureEntity,
   SurvivalEvent,
+  TreeKind,
   WorldState,
 } from "../types";
 import type { CameraPose } from "./cameraMath";
@@ -249,9 +251,10 @@ export function resolveCrosshairPrompt(
     };
   }
 
-  // 6. Best matching Live Pine Tree (clamped vertically along trunk height)
+  // 6. Best matching Live Tree (clamped vertically along actual trunk height & radius)
   let bestTree: {
     id: string;
+    kind: TreeKind;
     hp: number;
     maxHp: number;
     perpDist: number;
@@ -265,9 +268,10 @@ export function resolveCrosshairPrompt(
         (t.y + 1.4 - pose.camY) * pose.aimDirY +
         (t.z - pose.camZ) * pose.aimDirZ
     );
+    const maxSampleY = t.y + Math.min(3.4, t.height * 0.72);
     const sampleY = Math.max(
       t.y + 0.35,
-      Math.min(t.y + 2.5, pose.camY + pose.aimDirY * along)
+      Math.min(maxSampleY, pose.camY + pose.aimDirY * along)
     );
     const hit = targetAimCheck(
       pose,
@@ -275,12 +279,13 @@ export function resolveCrosshairPrompt(
       t.x,
       sampleY,
       t.z,
-      AXE_RANGE,
+      AXE_RANGE + t.trunkRadius * 0.55,
       t.trunkRadius + 0.44
     );
     if (hit && (!bestTree || hit.perpDist < bestTree.perpDist)) {
       bestTree = {
         id: t.id,
+        kind: t.kind,
         hp: t.hp,
         maxHp: t.maxHp,
         perpDist: hit.perpDist,
@@ -288,9 +293,10 @@ export function resolveCrosshairPrompt(
     }
   }
   if (bestTree) {
+    const treeLabel = TREE_ARCHETYPES[bestTree.kind].label;
     return {
       kind: "TREE",
-      label: `Chặt cây thông (${bestTree.hp}/${bestTree.maxHp})`,
+      label: `Chặt ${treeLabel} (${bestTree.hp}/${bestTree.maxHp})`,
       keyHint: "Chuột trái",
       targetId: bestTree.id,
     };
@@ -359,7 +365,7 @@ export function resolveAxeStrike(
     return;
   }
 
-  // 2. Otherwise check closest live Pine Tree along the active crosshair ray
+  // 2. Otherwise check closest live Tree along the active crosshair ray
   let hitTreeIdx = -1;
   let bestTreePerp = Number.POSITIVE_INFINITY;
   for (let i = 0; i < state.trees.length; i++) {
@@ -371,9 +377,10 @@ export function resolveAxeStrike(
         (t.y + 1.4 - pose.camY) * pose.aimDirY +
         (t.z - pose.camZ) * pose.aimDirZ
     );
+    const maxSampleY = t.y + Math.min(3.4, t.height * 0.72);
     const sampleY = Math.max(
       t.y + 0.35,
-      Math.min(t.y + 2.5, pose.camY + pose.aimDirY * along)
+      Math.min(maxSampleY, pose.camY + pose.aimDirY * along)
     );
     const align = targetAimCheck(
       pose,
@@ -381,7 +388,7 @@ export function resolveAxeStrike(
       t.x,
       sampleY,
       t.z,
-      AXE_RANGE + 0.25,
+      AXE_RANGE + 0.25 + t.trunkRadius * 0.55,
       t.trunkRadius + 0.5
     );
     if (align && align.perpDist < bestTreePerp) {
@@ -400,18 +407,26 @@ export function resolveAxeStrike(
       const dx = tree.x - p.x;
       const dz = tree.z - p.z;
       const len = Math.hypot(dx, dz) || 1;
+      const fallDuration =
+        TREE_FALL_DURATION * (0.86 + Math.min(0.48, tree.height / 32));
       state.fallingTrees.push({
         id: tree.id,
+        kind: tree.kind,
         x: tree.x,
         y: tree.y,
         z: tree.z,
+        height: tree.height,
         trunkRadius: tree.trunkRadius,
         scale: tree.scale,
         yaw: tree.yaw,
+        leanX: tree.leanX,
+        leanZ: tree.leanZ,
+        woodYield: tree.woodYield,
+        fallReachFactor: tree.fallReachFactor,
         fallDirX: dx / len,
         fallDirZ: dz / len,
         timer: 0,
-        duration: TREE_FALL_DURATION,
+        duration: fallDuration,
       });
       events.push({
         type: "TREE_FALL",
