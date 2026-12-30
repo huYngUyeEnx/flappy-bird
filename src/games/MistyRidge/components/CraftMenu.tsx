@@ -64,6 +64,9 @@ function getMissingStation(
   snap: HudSnapshot,
   recipe: CraftRecipeSpec
 ): string | null {
+  if (snap.activeZone === "CAVE" && recipe.isPlacement) {
+    return "Chỉ đặt công trình trên mặt đất (rời Hang Sâu)";
+  }
   if (
     recipe.requiresStation === "CAMPFIRE" &&
     !snap.nearbyStations.nearLitCampfire
@@ -105,6 +108,12 @@ function buildCostChips(
       ok: snap.ironIngot >= c.ironIngot,
     });
   }
+  if (c.coal) {
+    chips.push({
+      label: `${c.coal} Than đá`,
+      ok: snap.coal >= c.coal,
+    });
+  }
   if (c.hide) chips.push({ label: `${c.hide} Da`, ok: snap.hide >= c.hide });
   if (c.rawMeat) {
     chips.push({
@@ -135,6 +144,7 @@ export default function CraftMenu({
       case "COOK_MEAT":
       case "ROAST_BERRY":
       case "FURNACE":
+      case "IRON_INGOT_COAL":
         return <Fire weight="duotone" className="h-5 w-5 text-amber-400" />;
       case "TORCH":
         return <Flame weight="duotone" className="h-5 w-5 text-orange-400" />;

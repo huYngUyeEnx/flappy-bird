@@ -21,7 +21,21 @@ export const INITIAL_ROCK_COUNT = 46;
 export const INITIAL_BERRY_BUSH_COUNT = 26;
 export const INITIAL_FIBER_COUNT = 34;
 export const INITIAL_IRON_VEIN_COUNT = 18;
+export const INITIAL_SURFACE_COAL_COUNT = 10;
 export const INITIAL_FROST_CRYSTAL_COUNT = 10;
+
+// Deep Mine Cave Constants (Zero-Overlap Swapped Space)
+export const CAVE_ENTRANCE_X = 30;
+export const CAVE_ENTRANCE_Z = -34;
+export const CAVE_ENTRANCE_CLEARING_RADIUS = 7.5;
+export const CAVE_INTERACT_RADIUS = 4.6;
+export const CAVE_EXIT_X = 0;
+export const CAVE_EXIT_Z = 5.8;
+export const CAVE_SPAWN_X = 0;
+export const CAVE_SPAWN_Z = 3.2;
+export const CAVE_BOSS_X = 1.5;
+export const CAVE_BOSS_Z = -66;
+export const CAVE_FADE_HALF_MS = 170; // ~0.34s total smooth black fade transition
 
 // Snow Peak Summit & Frostbite Zone Constants (Single Heightmap)
 export const SUMMIT_X = -24;
@@ -36,6 +50,7 @@ export const PROP_SHADOW_CULL_DIST = 45.0; // Disable prop castShadow beyond 45m
 // Summit Beacon Objective (45s Defense Finale -> Victory / Endless)
 export const BEACON_REQUIRED_INGOTS = 3;
 export const BEACON_REQUIRED_CRYSTALS = 3;
+export const BEACON_REQUIRED_CORES = 1; // Ancient Core dropped by Cave Brute in Deep Mine Cave!
 export const BEACON_DEFENSE_DURATION = 45;
 export const BEACON_COLLISION_RADIUS = 1.45;
 export const BEACON_INTERACT_RADIUS = 4.5;
@@ -47,6 +62,10 @@ export const FIBER_REGROW_SECONDS = 135;
 export const IRON_VEIN_MAX_HP = 5;
 export const IRON_ORE_PER_VEIN = 3;
 export const IRON_VEIN_REGROW_SECONDS = 240;
+export const COAL_VEIN_MAX_HP = 4;
+export const COAL_PER_VEIN = 3;
+export const COAL_VEIN_REGROW_SECONDS = 210;
+export const CAMPFIRE_COAL_REFUEL_SECONDS = 75;
 
 // ============================================================================
 // Day / Night Cycle (180s full cycle; starts at dusk 55s before full nightfall)
@@ -420,9 +439,18 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
   IRON_INGOT: {
     id: "IRON_INGOT",
     tab: "FURNACE",
-    name: "Nung Thỏi Sắt",
+    name: "Nung Thỏi Sắt (Gỗ)",
     description: "Nung chảy Quặng Sắt + Gỗ trong Lò nung thành +1 Thỏi Sắt nguyên chất.",
     costs: { ironOre: 2, wood: 2 },
+    requiresStation: "FURNACE",
+    isPlacement: false,
+  },
+  IRON_INGOT_COAL: {
+    id: "IRON_INGOT_COAL",
+    tab: "FURNACE",
+    name: "Luyện Sắt bằng Than đá (×2)",
+    description: "Than đá cháy nhiệt cao: 2 Quặng Sắt + 1 Than đá luyện ngay +2 Thỏi Sắt!",
+    costs: { ironOre: 2, coal: 1 },
     requiresStation: "FURNACE",
     isPlacement: false,
   },
@@ -545,6 +573,15 @@ export const FROST_WOLF_HP_MULT = 0.92;
 export const FROST_WOLF_DAMAGE_BONUS = 2;
 export const FROST_WOLF_WINDUP_MIN = 0.48;
 export const FROST_WOLF_WINDUP_MAX = 0.56;
+export const CAVE_BRUTE_HP = 210;
+export const CAVE_BRUTE_SPEED = 3.05;
+export const CAVE_BRUTE_DAMAGE = 24;
+export const CAVE_BRUTE_WINDUP_MIN = 0.78;
+export const CAVE_BRUTE_WINDUP_MAX = 0.92;
+export const CAVE_BRUTE_ARMOR_DMG_MULT = 0.45;
+export const CAVE_BRUTE_ARMOR_BREAK_DURATION = 5.2;
+export const CAVE_BRUTE_STAGGER_DURATION = 2.2;
+export const CAVE_BRUTE_ATTACK_RANGE = 2.65;
 export const MONSTER_STRIKE_DURATION = 0.16;
 export const MONSTER_RECOVER_DURATION = 0.45;
 export const MONSTER_ATTACK_COOLDOWN = 0.9;

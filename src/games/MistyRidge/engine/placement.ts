@@ -1,6 +1,8 @@
 import {
   BEACON_COLLISION_RADIUS,
   CAMPFIRE_INITIAL_FUEL,
+  CAVE_ENTRANCE_X,
+  CAVE_ENTRANCE_Z,
   CAMPFIRE_MAX_FUEL,
   FENCE_MAX_HP,
   FURNACE_MAX_HP,
@@ -174,7 +176,7 @@ export function computeBlueprintPreview(
   tpsCamDist: number
 ): BlueprintPreview | null {
   const kind = state.placementMode;
-  if (!kind) return null;
+  if (!kind || state.activeZone === "CAVE") return null;
 
   const p = state.player;
   const [bx, by, bz] = raycastTerrainForBlueprint(
@@ -203,6 +205,9 @@ export function computeBlueprintPreview(
   ) {
     valid = false;
     reason = "Quá gần Cột Tín Hiệu";
+  } else if (Math.hypot(bx - CAVE_ENTRANCE_X, bz - CAVE_ENTRANCE_Z) < 4.5) {
+    valid = false;
+    reason = "Quá gần Cửa Hang";
   }
 
   if (valid) {

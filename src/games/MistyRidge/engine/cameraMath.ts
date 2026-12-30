@@ -6,6 +6,11 @@ import {
   TPS_SHOULDER_OFFSET,
 } from "../constants";
 import type { CameraMode, FallingTreeAnim, WorldState } from "../types";
+import {
+  getCaveCeilingHeight,
+  getCaveFloorHeight,
+  sampleCaveWallClearance,
+} from "./caveGen";
 import { getGroundHeight } from "./worldGen";
 
 export interface CameraPose {
@@ -94,6 +99,7 @@ export function computeTpsSafeDistance(state: WorldState): number {
 
   let safeDist = TPS_DESIRED_DIST;
   const samples = 8;
+  const inCave = state.activeZone === "CAVE";
 
   for (let step = 1; step <= samples; step++) {
     const frac = step / samples;
@@ -101,6 +107,29 @@ export function computeTpsSafeDistance(state: WorldState): number {
     const sx = pivotX + rightX * TPS_SHOULDER_OFFSET * frac - lookX * d;
     const sy = pivotY - lookY * d + TPS_HEIGHT_OFFSET * frac;
     const sz = pivotZ + rightZ * TPS_SHOULDER_OFFSET * frac - lookZ * d;
+
+    if (inCave) {
+      const floorClear = getCaveFloorHeight(sx, sz) + 0.36;
+      const ceilClear = getCaveCeilingHeight(sx, sz) - 0.42;
+      const wallClear = sampleCaveWallClearance(sx, sz);
+      if (sy < floorClear || sy > ceilClear || wallClear > -0.42) {
+        safeDist = Math.min(safeDist, Math.max(1.15, d - 0.4));
+        break;
+      }
+      let pillarBlocked = false;
+      for (let pIdx = 0; pIdx < state.cavePillars.length; pIdx++) {
+        const pil = state.cavePillars[pIdx];
+        if (Math.hypot(sx - pil.x, sz - pil.z) < pil.radius + 0.42) {
+          pillarBlocked = true;
+          break;
+        }
+      }
+      if (pillarBlocked) {
+        safeDist = Math.min(safeDist, Math.max(1.15, d - 0.4));
+        break;
+      }
+      continue;
+    }
 
     const groundClear = getGroundHeight(sx, sz) + 0.38;
     if (sy < groundClear) {
@@ -211,7 +240,14 @@ export function computeCameraPose(
   const camX = p.x + rightX * TPS_SHOULDER_OFFSET * ratio - lookX * clampedDist;
   const camZ = p.z + rightZ * TPS_SHOULDER_OFFSET * ratio - lookZ * clampedDist;
   const rawCamY = eyeY - lookY * clampedDist + TPS_HEIGHT_OFFSET * ratio;
-  const camY = Math.max(getGroundHeight(camX, camZ) + 0.38, rawCamY);
+  const floorY =
+    state.activeZone === "CAVE"
+      ? getCaveFloorHeight(camX, camZ)
+      : getGroundHeight(camX, camZ);
+  let camY = Math.max(floorY + 0.38, rawCamY);
+  if (state.activeZone === "CAVE") {
+    camY = Math.min(getCaveCeilingHeight(camX, camZ) - 0.36, camY);
+  }
 
   const lookAtX = p.x + lookX * TPS_CONVERGENCE_DIST;
   const lookAtY = eyeY + lookY * TPS_CONVERGENCE_DIST;

@@ -3,10 +3,16 @@ import {
   AXE_SWING_DURATION,
   BANDAGE_HEAL_AMOUNT,
   BEACON_DEFENSE_DURATION,
+  BEACON_REQUIRED_CORES,
   BEACON_REQUIRED_CRYSTALS,
   BEACON_REQUIRED_INGOTS,
   BERRY_HEAL_AMOUNT,
   CAMPFIRE_WARMTH_RADIUS,
+  CAVE_ENTRANCE_X,
+  CAVE_ENTRANCE_Z,
+  CAVE_SPAWN_X,
+  CAVE_SPAWN_Z,
+  COAL_VEIN_MAX_HP,
   COOKED_MEAT_HEAL_AMOUNT,
   COOKED_MEAT_WARMTH_GAIN,
   DAY_CYCLE_SECONDS,
@@ -15,6 +21,7 @@ import {
   FUR_COAT_WARMTH_REDUCTION,
   HEAVY_CHARGE_THRESHOLD,
   HYPOTHERMIA_HP_DRAIN,
+  IRON_VEIN_MAX_HP,
   MAX_HP,
   MAX_STAMINA,
   MAX_WARMTH,
@@ -46,8 +53,10 @@ import type {
   SurvivalEvent,
   SurvivalInput,
   WorldState,
+  ZoneId,
 } from "../types";
 import { computeCameraPose } from "./cameraMath";
+import { generateCaveNodes, getCaveFloorHeight } from "./caveGen";
 import {
   resolvePlayerMeleeStrike,
   updateCombatTimersAndStance,
@@ -57,7 +66,7 @@ import {
   getNearbyStations,
   hasEnoughResources,
 } from "./crafting";
-import { updateMonsters } from "./monsterAI";
+import { spawnCaveBrute, updateMonsters } from "./monsterAI";
 import { stepFallingTreesAndDrops, stepPlayerMovement } from "./physics";
 import {
   cancelPlacementMode,
@@ -79,14 +88,31 @@ export function createInitialWorldState(
   seed = WORLD_SEED,
   startPlaying = false
 ): WorldState {
-  const { trees, rocks, berryBushes, fibers, ironVeins, frostCrystals } =
-    generateWorldNodes(seed);
+  const {
+    trees,
+    rocks,
+    berryBushes,
+    fibers,
+    ironVeins,
+    coalVeins,
+    frostCrystals,
+  } = generateWorldNodes(seed);
+  const { caveIronVeins, caveCoalVeins, cavePillars } = generateCaveNodes(seed);
   const spawnY = getGroundHeight(0, 0);
   const summitY = getGroundHeight(SUMMIT_X, SUMMIT_Z);
+  const caveExitSurfaceZ = CAVE_ENTRANCE_Z + 4.2;
 
-  return {
+  const state: WorldState = {
     worldSeed: seed,
     phase: startPlaying ? "PLAYING" : "TITLE",
+    activeZone: "SURFACE",
+    savedSurfacePose: {
+      x: CAVE_ENTRANCE_X,
+      y: getGroundHeight(CAVE_ENTRANCE_X, caveExitSurfaceZ),
+      z: caveExitSurfaceZ,
+      yaw: Math.PI,
+      pitch: -0.04,
+    },
     dayTime: START_DAY_TIME_SECONDS,
     dayNumber: 1,
     nightsSurvived: 0,
@@ -118,12 +144,14 @@ export function createInitialWorldState(
       fiber: 0,
       ironOre: 0,
       ironIngot: 0,
+      coal: 0,
       hide: 0,
       rawMeat: 0,
       cookedMeat: 0,
       roastedBerries: 0,
       bandages: 0,
       frostCrystal: 0,
+      ancientCore: 0,
       axeTier: "stone",
       pickaxeTier: "none",
       spearTier: "none",
@@ -164,6 +192,7 @@ export function createInitialWorldState(
       status: "UNLIT",
       depositedIngots: 0,
       depositedCrystals: 0,
+      depositedCores: 0,
       defenseTimer: BEACON_DEFENSE_DURATION,
       defenseDuration: BEACON_DEFENSE_DURATION,
       waveSpawnTimer: 1.5,
@@ -174,7 +203,12 @@ export function createInitialWorldState(
     berryBushes,
     fibers,
     ironVeins,
+    coalVeins,
     frostCrystals,
+    caveIronVeins,
+    caveCoalVeins,
+    cavePillars,
+    caveBruteRespawnDay: null,
     drops: [],
     structures: [],
     monsters: [],
@@ -187,6 +221,65 @@ export function createInitialWorldState(
     rngState: (seed ^ 0x9e3779b9) >>> 0,
     nextEntitySeq: 1,
   };
+
+  // Populate the Cave Brute guarding the Ancient Core in Chamber 2!
+  spawnCaveBrute(state);
+  return state;
+}
+
+/**
+ * Pure Zone Swap (`SURFACE` <-> `CAVE`):
+ * Saves exact surface pose outside cave mouth when entering; restores it cleanly on exit!
+ */
+export function switchZone(state: WorldState, targetZone: ZoneId): void {
+  if (state.activeZone === targetZone) return;
+
+  const p = state.player;
+  cancelPlacementMode(state);
+  p.vx = 0;
+  p.vy = 0;
+  p.vz = 0;
+  p.grounded = true;
+  p.chargeTime = 0;
+  p.swingTimer = 0;
+  p.swingBufferTimer = 0;
+  p.isBlocking = false;
+  p.interactCooldown = 0.5;
+  state.crosshairPrompt = null;
+
+  if (targetZone === "CAVE") {
+    const outZ = CAVE_ENTRANCE_Z + 4.2;
+    state.savedSurfacePose = {
+      x: CAVE_ENTRANCE_X,
+      y: getGroundHeight(CAVE_ENTRANCE_X, outZ),
+      z: outZ,
+      yaw: Math.PI,
+      pitch: -0.04,
+    };
+    state.activeZone = "CAVE";
+    p.x = CAVE_SPAWN_X;
+    p.z = CAVE_SPAWN_Z;
+    p.y = getCaveFloorHeight(p.x, p.z);
+    p.yaw = 0; // Face deep into the glowing moss corridor (-Z)
+    p.pitch = -0.04;
+    p.inSnowZone = false;
+    p.isFrostbitten = false;
+
+    if (
+      state.caveBruteRespawnDay !== null &&
+      state.dayNumber >= state.caveBruteRespawnDay
+    ) {
+      state.caveBruteRespawnDay = null;
+      spawnCaveBrute(state);
+    }
+  } else {
+    state.activeZone = "SURFACE";
+    p.x = state.savedSurfacePose.x;
+    p.z = state.savedSurfacePose.z;
+    p.y = getGroundHeight(p.x, p.z);
+    p.yaw = state.savedSurfacePose.yaw;
+    p.pitch = state.savedSurfacePose.pitch;
+  }
 }
 
 export function continueEndlessMode(state: WorldState): void {
@@ -204,8 +297,18 @@ export function createHudSnapshot(state: WorldState): HudSnapshot {
   const b = state.beacon;
   const nearbyStations = getNearbyStations(state);
 
+  let brute: { hp: number; maxHp: number; broken: boolean } | null = null;
+  for (let i = 0; i < state.monsters.length; i++) {
+    const m = state.monsters[i];
+    if (m.kind === "CAVE_BRUTE") {
+      brute = { hp: m.hp, maxHp: m.maxHp, broken: m.armorBrokenTimer > 0 };
+      break;
+    }
+  }
+
   return {
     phase: state.phase,
+    activeZone: state.activeZone,
     dayTime: state.dayTime,
     dayNumber: state.dayNumber,
     nightsSurvived: state.nightsSurvived,
@@ -227,12 +330,14 @@ export function createHudSnapshot(state: WorldState): HudSnapshot {
     fiber: p.fiber,
     ironOre: p.ironOre,
     ironIngot: p.ironIngot,
+    coal: p.coal,
     hide: p.hide,
     rawMeat: p.rawMeat,
     cookedMeat: p.cookedMeat,
     roastedBerries: p.roastedBerries,
     bandages: p.bandages,
     frostCrystal: p.frostCrystal,
+    ancientCore: p.ancientCore,
     axeTier: p.axeTier,
     pickaxeTier: p.pickaxeTier,
     spearTier: p.spearTier,
@@ -256,16 +361,36 @@ export function createHudSnapshot(state: WorldState): HudSnapshot {
     beaconDefenseTimer: b.defenseTimer,
     beaconDepositedIngots: b.depositedIngots,
     beaconDepositedCrystals: b.depositedCrystals,
+    beaconDepositedCores: b.depositedCores,
     beaconRequiredIngots: BEACON_REQUIRED_INGOTS,
     beaconRequiredCrystals: BEACON_REQUIRED_CRYSTALS,
-    beaconDistance: Math.round(Math.hypot(p.x - b.x, p.z - b.z)),
+    beaconRequiredCores: BEACON_REQUIRED_CORES,
+    beaconDistance:
+      state.activeZone === "SURFACE"
+        ? Math.round(Math.hypot(p.x - b.x, p.z - b.z))
+        : Math.round(
+            Math.hypot(
+              state.savedSurfacePose.x - b.x,
+              state.savedSurfacePose.z - b.z
+            )
+          ),
+    caveDistance:
+      state.activeZone === "SURFACE"
+        ? Math.round(Math.hypot(p.x - CAVE_ENTRANCE_X, p.z - CAVE_ENTRANCE_Z))
+        : 0,
+    caveBruteAlive: brute !== null,
+    caveBruteHp: brute?.hp ?? 0,
+    caveBruteMaxHp: brute?.maxHp ?? 0,
+    caveBruteArmorBroken: brute?.broken ?? false,
     nearbyStations,
     hurtFlash: p.hurtFlashTimer > 0,
     placementMode: state.placementMode,
     blueprintValid: state.blueprintPreview?.valid ?? false,
     blueprintReason: state.blueprintPreview?.reason ?? null,
     crosshairPrompt: state.crosshairPrompt,
-    activeMonstersCount: state.monsters.length,
+    activeMonstersCount: state.monsters.filter(
+      (m) => m.zone === state.activeZone
+    ).length,
     activeCampfiresCount: state.structures.filter(
       (s) => s.kind === "CAMPFIRE" && s.fuel > 0
     ).length,
@@ -418,6 +543,33 @@ function stepDayNightCycle(
       state.bestNights = state.nightsSurvived;
     }
     state.isNight = false;
+    // Daily ore/coal vein slow replenishment across surface & cave on each new dawn!
+    for (let i = 0; i < state.ironVeins.length; i++) {
+      if (state.ironVeins[i].depleted) {
+        state.ironVeins[i].regrowTimer = Math.min(state.ironVeins[i].regrowTimer, 15);
+      }
+    }
+    for (let i = 0; i < state.coalVeins.length; i++) {
+      if (state.coalVeins[i].depleted) {
+        state.coalVeins[i].regrowTimer = Math.min(state.coalVeins[i].regrowTimer, 15);
+      }
+    }
+    if (state.activeZone === "SURFACE") {
+      for (let i = 0; i < state.caveIronVeins.length; i++) {
+        if (state.caveIronVeins[i].depleted) {
+          state.caveIronVeins[i].depleted = false;
+          state.caveIronVeins[i].hp = IRON_VEIN_MAX_HP;
+          state.caveIronVeins[i].regrowTimer = 0;
+        }
+      }
+      for (let i = 0; i < state.caveCoalVeins.length; i++) {
+        if (state.caveCoalVeins[i].depleted) {
+          state.caveCoalVeins[i].depleted = false;
+          state.caveCoalVeins[i].hp = COAL_VEIN_MAX_HP;
+          state.caveCoalVeins[i].regrowTimer = 0;
+        }
+      }
+    }
     events.push({
       type: "DAWN_SURVIVED",
       nightsSurvived: state.nightsSurvived,
@@ -444,6 +596,7 @@ function stepWarmthAndCampfires(
   events: SurvivalEvent[]
 ): void {
   const p = state.player;
+  const inCave = state.activeZone === "CAVE";
   let nearLitCampfire = false;
   let nearShelter = false;
   let nearFurnaceHeat = false;
@@ -453,24 +606,27 @@ function stepWarmthAndCampfires(
     if (s.kind === "CAMPFIRE" && s.fuel > 0) {
       s.fuel = Math.max(0, s.fuel - dt);
       if (
+        !inCave &&
         s.fuel > 0 &&
         Math.hypot(p.x - s.x, p.z - s.z) <= CAMPFIRE_WARMTH_RADIUS
       ) {
         nearLitCampfire = true;
       }
     } else if (
+      !inCave &&
       s.kind === "FURNACE" &&
       Math.hypot(p.x - s.x, p.z - s.z) <= FURNACE_WARMTH_RADIUS
     ) {
       nearFurnaceHeat = true;
     } else if (
+      !inCave &&
       s.kind === "SHELTER" &&
       Math.hypot(p.x - s.x, p.z - s.z) <= SHELTER_WARMTH_RADIUS
     ) {
       nearShelter = true;
     }
   }
-  const inSnowZone = p.y >= SNOW_LINE_Y;
+  const inSnowZone = !inCave && p.y >= SNOW_LINE_Y;
   const nearHeatSource = nearLitCampfire || nearFurnaceHeat;
 
   p.nearCampfire = nearLitCampfire;
@@ -486,7 +642,13 @@ function stepWarmthAndCampfires(
         : WARMTH_TORCH_REGEN
       : 0;
 
-  if (nearLitCampfire) {
+  if (inCave) {
+    // Cool damp subterranean air: gentle chill easily offset by Torch/Lantern or Fur Coat
+    let caveChill = 1.15;
+    if (p.hasFurCoat) caveChill *= 1 - FUR_COAT_WARMTH_REDUCTION;
+    const netRate = handLightWarmth > 0 ? handLightWarmth * 0.85 - caveChill * 0.35 : -caveChill;
+    p.warmth = Math.max(0, Math.min(p.maxWarmth, p.warmth + netRate * dt));
+  } else if (nearLitCampfire) {
     p.warmth = Math.min(p.maxWarmth, p.warmth + WARMTH_CAMPFIRE_REGEN * dt);
   } else if (nearFurnaceHeat) {
     p.warmth = Math.min(p.maxWarmth, p.warmth + 12.5 * dt);
@@ -550,8 +712,12 @@ function stepBeaconDefense(
   bcn.defenseTimer = Math.max(0, bcn.defenseTimer - dt);
   if (bcn.defenseTimer <= 0) {
     bcn.status = "LIT";
-    // Disperse active wave threats cleanly on Beacon blast
-    state.monsters.length = 0;
+    // Disperse active surface wave threats cleanly on Beacon blast (preserve cave state!)
+    for (let i = state.monsters.length - 1; i >= 0; i--) {
+      if (state.monsters[i].zone === "SURFACE") {
+        state.monsters.splice(i, 1);
+      }
+    }
     cancelPlacementMode(state);
     state.phase = "VICTORY";
     events.push({

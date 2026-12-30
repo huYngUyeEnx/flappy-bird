@@ -12,6 +12,8 @@ export interface AssetLoadStatus {
 
 export type GamePhase = "TITLE" | "PLAYING" | "VICTORY" | "GAME_OVER";
 
+export type ZoneId = "SURFACE" | "CAVE";
+
 export type CraftTab = "FIELD" | "WORKBENCH" | "FURNACE" | "TIER2";
 
 export type CraftRecipeId =
@@ -30,6 +32,7 @@ export type CraftRecipeId =
   | "FURNACE"
   | "FUR_COAT"
   | "IRON_INGOT"
+  | "IRON_INGOT_COAL"
   | "IRON_AXE"
   | "IRON_PICKAXE"
   | "IRON_SHIELD"
@@ -51,11 +54,13 @@ export type DropKind =
   | "BERRY"
   | "FIBER"
   | "IRON_ORE"
+  | "COAL"
   | "HIDE"
   | "RAW_MEAT"
-  | "FROST_CRYSTAL";
+  | "FROST_CRYSTAL"
+  | "ANCIENT_CORE";
 
-export type MonsterKind = "STALKER" | "FROST_WOLF";
+export type MonsterKind = "STALKER" | "FROST_WOLF" | "CAVE_BRUTE";
 
 export type BeaconStatus = "UNLIT" | "DEFENDING" | "LIT";
 
@@ -169,6 +174,36 @@ export interface IronVeinNode {
   regrowTimer: number;
 }
 
+export interface CoalVeinNode {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  depleted: boolean;
+  regrowTimer: number;
+}
+
+export interface CavePillarNode {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  height: number;
+}
+
+export interface SavedSurfacePose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
 export interface FrostCrystalNode {
   id: string;
   x: number;
@@ -187,6 +222,7 @@ export interface BeaconState {
   status: BeaconStatus;
   depositedIngots: number;
   depositedCrystals: number;
+  depositedCores: number;
   defenseTimer: number;
   defenseDuration: number;
   waveSpawnTimer: number;
@@ -194,6 +230,7 @@ export interface BeaconState {
 
 export interface WorldDrop {
   id: string;
+  zone: ZoneId;
   kind: DropKind;
   amount: number;
   x: number;
@@ -221,6 +258,7 @@ export interface StructureEntity {
 
 export interface MonsterEntity {
   id: string;
+  zone: ZoneId;
   kind: MonsterKind;
   x: number;
   y: number;
@@ -232,6 +270,8 @@ export interface MonsterEntity {
   maxHp: number;
   speed: number;
   damage: number;
+  armored: boolean;
+  armorBrokenTimer: number;
   aiState: MonsterAIState;
   attackPhase: MonsterAttackPhase;
   attackPhaseTimer: number;
@@ -273,12 +313,14 @@ export interface PlayerState {
   fiber: number;
   ironOre: number;
   ironIngot: number;
+  coal: number;
   hide: number;
   rawMeat: number;
   cookedMeat: number;
   roastedBerries: number;
   bandages: number;
   frostCrystal: number;
+  ancientCore: number;
   // Tools, Armor & Lighting Gear
   axeTier: "stone" | "iron";
   pickaxeTier: ToolTier;
@@ -330,8 +372,11 @@ export interface CrosshairPrompt {
     | "TREE"
     | "ROCK"
     | "IRON_VEIN"
+    | "COAL_VEIN"
     | "FROST_CRYSTAL"
     | "BEACON"
+    | "CAVE_ENTRANCE"
+    | "CAVE_EXIT"
     | "FIBER"
     | "BERRY"
     | "DROP"
@@ -430,12 +475,17 @@ export type SurvivalEvent =
   | { type: "NIGHT_START"; nightNumber: number }
   | { type: "DAWN_SURVIVED"; nightsSurvived: number; isNewRecord: boolean }
   | { type: "NEW_RECORD"; bestNights: number }
+  | { type: "ZONE_TRANSITION_REQUEST"; targetZone: ZoneId }
+  | { type: "ARMOR_BREAK"; monsterId: string; x: number; y: number; z: number }
+  | { type: "CAVE_BRUTE_DEAD"; x: number; y: number; z: number }
   | {
       type: "BEACON_DEPOSIT";
       ingotsAdded: number;
       crystalsAdded: number;
+      coresAdded: number;
       depositedIngots: number;
       depositedCrystals: number;
+      depositedCores: number;
     }
   | { type: "BEACON_IGNITE"; x: number; y: number; z: number }
   | { type: "VICTORY"; nightsSurvived: number; monstersSlain: number }
@@ -444,6 +494,8 @@ export type SurvivalEvent =
 export interface WorldState {
   worldSeed: number;
   phase: GamePhase;
+  activeZone: ZoneId;
+  savedSurfacePose: SavedSurfacePose;
   /** Elapsed time inside current 180s day/night cycle */
   dayTime: number;
   dayNumber: number;
@@ -462,7 +514,12 @@ export interface WorldState {
   berryBushes: BerryBushNode[];
   fibers: FiberNode[];
   ironVeins: IronVeinNode[];
+  coalVeins: CoalVeinNode[];
   frostCrystals: FrostCrystalNode[];
+  caveIronVeins: IronVeinNode[];
+  caveCoalVeins: CoalVeinNode[];
+  cavePillars: CavePillarNode[];
+  caveBruteRespawnDay: number | null;
   drops: WorldDrop[];
   structures: StructureEntity[];
   monsters: MonsterEntity[];
@@ -505,6 +562,7 @@ export interface RecipeCosts {
   fiber?: number;
   ironOre?: number;
   ironIngot?: number;
+  coal?: number;
   hide?: number;
   rawMeat?: number;
   berries?: number;
@@ -530,6 +588,7 @@ export interface NearbyStationsState {
 
 export interface HudSnapshot {
   phase: GamePhase;
+  activeZone: ZoneId;
   dayTime: number;
   dayNumber: number;
   nightsSurvived: number;
@@ -552,12 +611,14 @@ export interface HudSnapshot {
   fiber: number;
   ironOre: number;
   ironIngot: number;
+  coal: number;
   hide: number;
   rawMeat: number;
   cookedMeat: number;
   roastedBerries: number;
   bandages: number;
   frostCrystal: number;
+  ancientCore: number;
   // Gear & Hotbar
   axeTier: "stone" | "iron";
   pickaxeTier: ToolTier;
@@ -583,9 +644,16 @@ export interface HudSnapshot {
   beaconDefenseTimer: number;
   beaconDepositedIngots: number;
   beaconDepositedCrystals: number;
+  beaconDepositedCores: number;
   beaconRequiredIngots: number;
   beaconRequiredCrystals: number;
+  beaconRequiredCores: number;
   beaconDistance: number;
+  caveDistance: number;
+  caveBruteAlive: boolean;
+  caveBruteHp: number;
+  caveBruteMaxHp: number;
+  caveBruteArmorBroken: boolean;
   nearbyStations: NearbyStationsState;
   hurtFlash: boolean;
   placementMode: PlacementKind | null;

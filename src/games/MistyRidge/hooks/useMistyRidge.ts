@@ -2,6 +2,7 @@ import { RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { MistySoundEngine } from "../audio/soundEngine";
 import {
   BEST_NIGHTS_STORAGE_KEY,
+  CAVE_FADE_HALF_MS,
   DEFAULT_SETTINGS,
   ENABLE_EXTERNAL_ASSETS,
   NEUTRAL_INPUT,
@@ -22,6 +23,7 @@ import {
   createInitialWorldState,
   refreshAimingState,
   stepSurvival,
+  switchZone,
   triggerCraftOrBlueprint,
 } from "../engine/survivalEngine";
 import {
@@ -150,6 +152,7 @@ export interface UseMistyRidgeReturn {
   craftMenuOpen: boolean;
   settingsOpen: boolean;
   toastBanner: string | null;
+  zoneFading: boolean;
   startGame: () => void;
   restartGame: () => void;
   continueEndless: () => void;
@@ -167,16 +170,24 @@ export interface UseMistyRidgeReturn {
 function isWorldStateSchemaValid(w: WorldState | null | undefined): boolean {
   return Boolean(
     w &&
+      (w.activeZone === "SURFACE" || w.activeZone === "CAVE") &&
       Array.isArray(w.trees) &&
       Array.isArray(w.fibers) &&
       Array.isArray(w.ironVeins) &&
+      Array.isArray(w.coalVeins) &&
+      Array.isArray(w.caveIronVeins) &&
+      Array.isArray(w.caveCoalVeins) &&
+      Array.isArray(w.cavePillars) &&
       Array.isArray(w.frostCrystals) &&
       w.beacon &&
+      typeof w.beacon.depositedCores === "number" &&
       w.player &&
       typeof w.player.activeSlot === "number" &&
       typeof w.player.chargeTime === "number" &&
       typeof w.player.swingBufferTimer === "number" &&
-      typeof w.player.frostCrystal === "number"
+      typeof w.player.frostCrystal === "number" &&
+      typeof w.player.coal === "number" &&
+      typeof w.player.ancientCore === "number"
   );
 }
 
@@ -193,6 +204,7 @@ export function useMistyRidge(
   const [craftMenuOpen, setCraftMenuOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [toastBanner, setToastBanner] = useState<string | null>(null);
+  const [zoneFading, setZoneFading] = useState<boolean>(false);
   const [perfMetrics, setPerfMetrics] = useState<PerfMetrics>({
     fps: 60,
     drawCalls: 0,
@@ -247,6 +259,9 @@ export function useMistyRidge(
   const pendingSlotRef = useRef<HotbarSlot | null>(null);
   const pendingRotateRadRef = useRef<number>(0);
   const toastTimerRef = useRef<number | null>(null);
+  const zoneTransitioningRef = useRef<boolean>(false);
+  const zoneFadeTimerARef = useRef<number | null>(null);
+  const zoneFadeTimerBRef = useRef<number | null>(null);
 
   const clearInputs = useCallback(() => {
     heldKeysRef.current.clear();
@@ -688,8 +703,10 @@ export function useMistyRidge(
     let lastFiber = worldRef.current.player.fiber;
     let lastOre = worldRef.current.player.ironOre;
     let lastIngot = worldRef.current.player.ironIngot;
+    let lastCoal = worldRef.current.player.coal;
     let lastHide = worldRef.current.player.hide;
     let lastCrystal = worldRef.current.player.frostCrystal;
+    let lastCore = worldRef.current.player.ancientCore;
     let lastMeat = worldRef.current.player.rawMeat + worldRef.current.player.cookedMeat;
     let lastBerries =
       worldRef.current.player.berries +
@@ -701,6 +718,7 @@ export function useMistyRidge(
     let lastFrostbite = worldRef.current.player.isFrostbitten;
     let lastBeaconStatus = worldRef.current.beacon.status;
     let lastBeaconSec = Math.ceil(worldRef.current.beacon.defenseTimer);
+    let lastZone = worldRef.current.activeZone;
     let lastChargeStep = 0;
     let lastPhase = worldRef.current.phase;
     let lastNight = worldRef.current.isNight;
@@ -811,9 +829,55 @@ export function useMistyRidge(
               );
             } else if (ev.type === "NEW_RECORD") {
               saveBestNights(ev.bestNights);
+            } else if (ev.type === "ARMOR_BREAK") {
+              showToast(
+                "PHÁ GIÁP! Khổng Lồ Đá vỡ giáp đá 5s — Đánh mạnh ngay!",
+                2600
+              );
+            } else if (ev.type === "CAVE_BRUTE_DEAD") {
+              showToast(
+                "ĐÃ HẠ KHỔNG LỒ ĐÁ! Nhặt Lõi Cổ Đại rơi ra để lên Đỉnh Tuyết!",
+                4500
+              );
+            } else if (ev.type === "ZONE_TRANSITION_REQUEST") {
+              if (!zoneTransitioningRef.current) {
+                zoneTransitioningRef.current = true;
+                clearInputs();
+                setZoneFading(true);
+                const nextZone = ev.targetZone;
+                zoneFadeTimerARef.current = window.setTimeout(() => {
+                  switchZone(worldRef.current, nextZone);
+                  tpsCamDistRef.current = computeTpsSafeDistance(worldRef.current);
+                  sceneRef.current?.onZoneSwitched(
+                    worldRef.current,
+                    settingsRef.current.cameraMode,
+                    tpsCamDistRef.current
+                  );
+                  refreshAimingState(
+                    worldRef.current,
+                    settingsRef.current.cameraMode,
+                    tpsCamDistRef.current
+                  );
+                  setSnapshot(createHudSnapshot(worldRef.current));
+                  zoneFadeTimerBRef.current = window.setTimeout(() => {
+                    setZoneFading(false);
+                    zoneTransitioningRef.current = false;
+                    if (nextZone === "CAVE") {
+                      showToast(
+                        worldRef.current.player.hasTorch
+                          ? "Hang Sâu Hầm Mỏ — Bấm [F] bật Đuốc/Lồng đèn · Hạ Khổng Lồ Đá lấy Lõi Cổ Đại!"
+                          : "Hang Sâu rất tối! Lần theo tinh thể xanh hoặc quay ra chế Đuốc/Lồng đèn",
+                        4400
+                      );
+                    } else {
+                      showToast("Đã trở ra sườn núi Sương Rừng", 2000);
+                    }
+                  }, 40);
+                }, CAVE_FADE_HALF_MS);
+              }
             } else if (ev.type === "BEACON_DEPOSIT") {
               showToast(
-                `Đã nạp Cột Tín Hiệu (Sắt ${ev.depositedIngots}/3 · Tinh thể Băng ${ev.depositedCrystals}/3)`,
+                `Đã nạp Cột Tín Hiệu (Sắt ${ev.depositedIngots}/3 · Băng ${ev.depositedCrystals}/3 · Lõi ${ev.depositedCores}/1)`,
                 2800
               );
             } else if (ev.type === "BEACON_IGNITE") {
@@ -833,17 +897,21 @@ export function useMistyRidge(
           }
         }
 
-        // Ambient campfire crackle proximity check
-        let nearestFireDist: number | null = null;
-        for (const s of world.structures) {
-          if (s.kind === "CAMPFIRE" && s.fuel > 0) {
-            const d = Math.hypot(world.player.x - s.x, world.player.z - s.z);
-            if (nearestFireDist === null || d < nearestFireDist) {
-              nearestFireDist = d;
+        // Ambient audio: Cave water drips & subterranean wind inside Cave vs Campfire crackle outside
+        if (world.activeZone === "CAVE") {
+          soundRef.current?.tickCaveAmbience(dt);
+        } else {
+          let nearestFireDist: number | null = null;
+          for (const s of world.structures) {
+            if (s.kind === "CAMPFIRE" && s.fuel > 0) {
+              const d = Math.hypot(world.player.x - s.x, world.player.z - s.z);
+              if (nearestFireDist === null || d < nearestFireDist) {
+                nearestFireDist = d;
+              }
             }
           }
+          soundRef.current?.tickFireCrackle(dt, nearestFireDist);
         }
-        soundRef.current?.tickFireCrackle(dt, nearestFireDist);
       }
 
       scene.renderFrame(
@@ -916,8 +984,10 @@ export function useMistyRidge(
         p.fiber !== lastFiber ||
         p.ironOre !== lastOre ||
         p.ironIngot !== lastIngot ||
+        p.coal !== lastCoal ||
         p.hide !== lastHide ||
         p.frostCrystal !== lastCrystal ||
+        p.ancientCore !== lastCore ||
         curMeat !== lastMeat ||
         curBerries !== lastBerries ||
         p.activeSlot !== lastSlot ||
@@ -926,6 +996,7 @@ export function useMistyRidge(
         p.isFrostbitten !== lastFrostbite ||
         world.beacon.status !== lastBeaconStatus ||
         curBeaconSec !== lastBeaconSec ||
+        world.activeZone !== lastZone ||
         curChargeStep !== lastChargeStep ||
         world.phase !== lastPhase ||
         world.isNight !== lastNight ||
@@ -940,8 +1011,10 @@ export function useMistyRidge(
         lastFiber = p.fiber;
         lastOre = p.ironOre;
         lastIngot = p.ironIngot;
+        lastCoal = p.coal;
         lastHide = p.hide;
         lastCrystal = p.frostCrystal;
+        lastCore = p.ancientCore;
         lastMeat = curMeat;
         lastBerries = curBerries;
         lastSlot = p.activeSlot;
@@ -950,6 +1023,7 @@ export function useMistyRidge(
         lastFrostbite = p.isFrostbitten;
         lastBeaconStatus = world.beacon.status;
         lastBeaconSec = curBeaconSec;
+        lastZone = world.activeZone;
         lastChargeStep = curChargeStep;
         lastPhase = world.phase;
         lastNight = world.isNight;
@@ -968,6 +1042,15 @@ export function useMistyRidge(
         window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
       }
+      if (zoneFadeTimerARef.current !== null) {
+        window.clearTimeout(zoneFadeTimerARef.current);
+        zoneFadeTimerARef.current = null;
+      }
+      if (zoneFadeTimerBRef.current !== null) {
+        window.clearTimeout(zoneFadeTimerBRef.current);
+        zoneFadeTimerBRef.current = null;
+      }
+      zoneTransitioningRef.current = false;
       document.removeEventListener("pointerlockchange", handlePointerLockChange);
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mousedown", handleMouseDown);
@@ -1007,6 +1090,7 @@ export function useMistyRidge(
     craftMenuOpen,
     settingsOpen,
     toastBanner,
+    zoneFading,
     startGame,
     restartGame,
     continueEndless,

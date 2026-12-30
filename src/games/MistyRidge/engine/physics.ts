@@ -1,6 +1,7 @@
 import {
   BEACON_COLLISION_RADIUS,
   CAMPFIRE_COLLISION_RADIUS,
+  COAL_VEIN_MAX_HP,
   DROP_MAGNET_RANGE,
   FENCE_COLLISION_RADIUS,
   FURNACE_COLLISION_RADIUS,
@@ -20,9 +21,22 @@ import {
   WORKBENCH_COLLISION_RADIUS,
   WORLD_RADIUS,
 } from "../constants";
-import type { SurvivalEvent, SurvivalInput, WorldState } from "../types";
+import type { SurvivalEvent, SurvivalInput, WorldState, ZoneId } from "../types";
 import { closestPointOnSegment2D, getFallingTreeFootprint } from "./cameraMath";
+import {
+  constrainEntityToCave,
+  getCaveCeilingHeight,
+  getCaveFloorHeight,
+} from "./caveGen";
 import { getGroundHeight } from "./worldGen";
+
+export function getActiveFloorHeight(
+  zone: ZoneId,
+  x: number,
+  z: number
+): number {
+  return zone === "CAVE" ? getCaveFloorHeight(x, z) : getGroundHeight(x, z);
+}
 
 // ============================================================================
 // Pure Deterministic State Helpers (ready for Online delta-sync)
@@ -63,8 +77,13 @@ export function resolveEntityCollisions(
   z: number,
   radius: number,
   state: WorldState,
-  includeFences = true
+  includeFences = true,
+  zone: ZoneId = state.activeZone
 ): [number, number] {
+  if (zone === "CAVE") {
+    return constrainEntityToCave(x, z, radius, state.cavePillars);
+  }
+
   let nx = x;
   let nz = z;
 
@@ -215,15 +234,24 @@ export function stepPlayerMovement(
     p.z + p.vz * dt,
     PLAYER_RADIUS,
     state,
-    true
+    true,
+    state.activeZone
   );
   p.x = resolvedX;
   p.z = resolvedZ;
 
-  const groundY = getGroundHeight(p.x, p.z);
+  const groundY = getActiveFloorHeight(state.activeZone, p.x, p.z);
+  const ceilMaxY =
+    state.activeZone === "CAVE"
+      ? getCaveCeilingHeight(p.x, p.z) - 1.85
+      : Number.POSITIVE_INFINITY;
   if (!p.grounded || p.vy > 0) {
     p.vy += GRAVITY * dt;
     p.y += p.vy * dt;
+    if (p.y > ceilMaxY) {
+      p.y = ceilMaxY;
+      p.vy = Math.min(0, p.vy);
+    }
     if (p.y <= groundY) {
       p.y = groundY;
       p.vy = 0;
@@ -278,6 +306,7 @@ export function stepFallingTreesAndDrops(
         }
         state.drops.push({
           id: allocEntityId(state, "drop"),
+          zone: "SURFACE",
           kind: "WOOD",
           amount: 1,
           x: dx,
@@ -345,6 +374,43 @@ export function stepFallingTreesAndDrops(
     }
   }
 
+  // Surface Coal Vein Regrowth (slow respawn outside > 12m camp radius)
+  for (let i = 0; i < state.coalVeins.length; i++) {
+    const cv = state.coalVeins[i];
+    if (cv.depleted) {
+      cv.regrowTimer -= dt;
+      if (cv.regrowTimer <= 0 && isOutsideCampZone(cv.x, cv.z)) {
+        cv.depleted = false;
+        cv.hp = COAL_VEIN_MAX_HP;
+        cv.regrowTimer = 0;
+      }
+    }
+  }
+
+  // Cave Iron & Coal Vein Regrowth (slow respawn over time / new day)
+  for (let i = 0; i < state.caveIronVeins.length; i++) {
+    const v = state.caveIronVeins[i];
+    if (v.depleted) {
+      v.regrowTimer -= dt;
+      if (v.regrowTimer <= 0 && state.activeZone === "SURFACE") {
+        v.depleted = false;
+        v.hp = IRON_VEIN_MAX_HP;
+        v.regrowTimer = 0;
+      }
+    }
+  }
+  for (let i = 0; i < state.caveCoalVeins.length; i++) {
+    const cv = state.caveCoalVeins[i];
+    if (cv.depleted) {
+      cv.regrowTimer -= dt;
+      if (cv.regrowTimer <= 0 && state.activeZone === "SURFACE") {
+        cv.depleted = false;
+        cv.hp = COAL_VEIN_MAX_HP;
+        cv.regrowTimer = 0;
+      }
+    }
+  }
+
   // Frost Crystal Regrowth on Snow Peak
   for (let i = 0; i < state.frostCrystals.length; i++) {
     const c = state.frostCrystals[i];
@@ -357,15 +423,17 @@ export function stepFallingTreesAndDrops(
     }
   }
 
-  // Drop Physics + Gentle Auto-Magnet Pickup
+  // Drop Physics + Gentle Auto-Magnet Pickup (strictly isolated per active zone!)
   for (let i = state.drops.length - 1; i >= 0; i--) {
     const d = state.drops[i];
+    if (d.zone !== state.activeZone) continue;
+
     d.age += dt;
     d.x += d.vx * dt;
     d.z += d.vz * dt;
     d.vx *= Math.exp(-5 * dt);
     d.vz *= Math.exp(-5 * dt);
-    const dgY = getGroundHeight(d.x, d.z) + 0.16;
+    const dgY = getActiveFloorHeight(d.zone, d.x, d.z) + 0.16;
     if (d.y > dgY || d.vy > 0) {
       d.vy += GRAVITY * dt;
       d.y += d.vy * dt;
@@ -386,9 +454,11 @@ export function stepFallingTreesAndDrops(
         else if (d.kind === "BERRY") p.berries += d.amount;
         else if (d.kind === "FIBER") p.fiber += d.amount;
         else if (d.kind === "IRON_ORE") p.ironOre += d.amount;
+        else if (d.kind === "COAL") p.coal += d.amount;
         else if (d.kind === "HIDE") p.hide += d.amount;
         else if (d.kind === "RAW_MEAT") p.rawMeat += d.amount;
         else if (d.kind === "FROST_CRYSTAL") p.frostCrystal += d.amount;
+        else if (d.kind === "ANCIENT_CORE") p.ancientCore += d.amount;
         events.push({ type: "PICKUP", kind: d.kind, amount: d.amount });
         state.drops.splice(i, 1);
       }
