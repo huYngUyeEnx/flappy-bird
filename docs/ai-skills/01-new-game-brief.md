@@ -32,6 +32,7 @@ Trình bày gọn trên 1 màn hình theo cấu trúc sau và xác nhận với 
 - **Hướng hình ảnh (Art Direction):**
   - Góc nhìn / Camera · Hình khối & bóng đổ · Bảng màu (nền / nhân vật / điểm nhấn / nguy hiểm)
   - 1 chi tiết đặc trưng riêng của game · Cấm dùng emoji làm đồ họa/UI
+  - Nếu là game 3D: mặc định dựng thuần bằng **Mesh toán học + GLSL Shader** theo mục 5 của `02-gameplay-and-feel.md` (cấm dựng khối nón/cầu thô hoặc chờ `.glb`)
 - **Điều khiển:** Phím Desktop + nút/chạm Mobile (nếu áp dụng)
 - **Trong bản đầu (MVP):** 3–5 tính năng bắt buộc để chơi trọn ván
 - **Để sau (Out of Scope / Cut):** Các tính năng nâng cao (Online, nhiều map, cửa hàng, xếp hạng...)
