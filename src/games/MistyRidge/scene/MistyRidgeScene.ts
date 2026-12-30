@@ -24,6 +24,7 @@ import type {
   SurvivalEvent,
   TreeKind,
   WorldState,
+  ZoneId,
 } from "../types";
 import {
   type BerryBushVisual,
@@ -43,6 +44,14 @@ import {
 } from "./assetFactory";
 import type { LoadedAssetPack } from "./assetLoader";
 import { type BoulderAssetPack, createPainterlyBoulders } from "./boulderBuilder";
+import {
+  type CaveSceneSystem,
+  createCaveBruteRig,
+  createCaveSceneSystem,
+  createCoalVeinGeometry,
+  createCoalVeinMaterial,
+  createSurfaceCaveMouth,
+} from "./caveBuilder";
 import {
   type PainterlyForestAssets,
   computeTreeInstanceColor,
@@ -127,12 +136,16 @@ export class MistyRidgeScene {
   private readonly camera: THREE.PerspectiveCamera;
 
   private readonly env: PainterlyEnvUniforms;
+  private readonly surfaceGroup: THREE.Group;
   private readonly sky: PainterlySkySystem;
   private readonly groundAndGrass: GroundAndGrassSystem;
   private readonly boulders: BoulderAssetPack;
   private readonly gpuParticles: MistyRidgeGpuParticles;
   private readonly summitBeacon: SummitBeaconVisual;
   private readonly snowfall: SnowfallSystem;
+  private readonly surfaceCaveMouth: THREE.Group;
+  private caveSystem: CaveSceneSystem;
+  private caveShadersWarmedUp = false;
   private forestAssets: PainterlyForestAssets;
 
   private readonly composer: EffectComposer;
@@ -160,6 +173,8 @@ export class MistyRidgeScene {
   private readonly fiberMat: THREE.ShaderMaterial;
   private readonly ironVeinGeo: THREE.BufferGeometry;
   private readonly ironVeinMat: THREE.ShaderMaterial;
+  private readonly coalVeinGeo: THREE.BufferGeometry;
+  private readonly coalVeinMat: THREE.ShaderMaterial;
   private readonly frostCrystalGeo: THREE.BufferGeometry;
   private readonly frostCrystalMat: THREE.ShaderMaterial;
   private readonly berryMat: THREE.ShaderMaterial;
@@ -185,18 +200,23 @@ export class MistyRidgeScene {
   private fiberVisibleCache: boolean[] = [];
   private ironVeinInstancedMesh: THREE.InstancedMesh | null = null;
   private ironVisibleCache: boolean[] = [];
+  private coalVeinInstancedMesh: THREE.InstancedMesh | null = null;
+  private coalVisibleCache: boolean[] = [];
   private frostCrystalInstancedMesh: THREE.InstancedMesh | null = null;
   private frostCrystalVisibleCache: boolean[] = [];
 
   private readonly rockVisuals = new Map<string, THREE.Object3D>();
   private readonly bushVisuals = new Map<string, BerryBushVisual>();
   private readonly fallingTreeVisuals = new Map<string, THREE.Group>();
-  private readonly dropVisuals = new Map<string, THREE.Group>();
+  private readonly dropVisuals = new Map<
+    string,
+    { zone: ZoneId; mesh: THREE.Group }
+  >();
   private readonly campfireVisuals = new Map<string, CampfireVisual>();
   private readonly structureVisuals = new Map<string, THREE.Group>();
   private readonly monsterVisuals = new Map<
     string,
-    { kind: MonsterKind; rig: MonsterRig }
+    { zone: ZoneId; kind: MonsterKind; rig: MonsterRig }
   >();
 
   private readonly playerRig: PlayerRig;
@@ -262,8 +282,10 @@ export class MistyRidgeScene {
     this.camera = new THREE.PerspectiveCamera(64, width / height, 0.12, 560);
     this.scene.add(this.camera);
 
-    // Shared Painterly Uniform Bus
+    // Shared Painterly Uniform Bus + Zero-Overlap Surface Group
     this.env = createPainterlyEnvUniforms();
+    this.surfaceGroup = new THREE.Group();
+    this.scene.add(this.surfaceGroup);
 
     // Post-processing: Linear HDR EffectComposer -> Half-Res UnrealBloomPass -> OutputPass
     this.composer = new EffectComposer(this.renderer);
@@ -324,9 +346,9 @@ export class MistyRidgeScene {
     this.scene.add(this.mainDirLight);
     this.scene.add(this.mainDirLight.target);
 
-    // 2. Sky Dome & Distant Misty Mountain Ridge
+    // 2. Sky Dome & Distant Misty Mountain Ridge (Surface-only group!)
     this.sky = createPainterlySky(this.env);
-    this.scene.add(this.sky.dome, this.sky.mountainRing);
+    this.surfaceGroup.add(this.sky.dome, this.sky.mountainRing);
 
     // 3. Painterly Lawn, 3D Phyllotaxis Grass, Ferns, Wildflowers & Night Mushrooms
     this.groundAndGrass = createGroundAndGrassSystem(
@@ -334,7 +356,7 @@ export class MistyRidgeScene {
       initialWorld,
       initialQuality
     );
-    this.scene.add(this.groundAndGrass.group);
+    this.surfaceGroup.add(this.groundAndGrass.group);
 
     // 4. Multi-Frequency Voronoi Triplanar Mossy Boulders
     this.boulders = createPainterlyBoulders(this.env);
@@ -368,6 +390,8 @@ export class MistyRidgeScene {
       rimStrength: 0.52,
       rimPower: 2.2,
     });
+    this.coalVeinGeo = createCoalVeinGeometry();
+    this.coalVeinMat = createCoalVeinMaterial(this.env);
     this.frostCrystalGeo = createFrostCrystalGeometry();
     this.frostCrystalMat = createFrostCrystalMaterial(this.env);
     this.berryMat = createPainterlyEntityMaterial(this.env, {
@@ -430,15 +454,15 @@ export class MistyRidgeScene {
     this.scene.add(this.playerRig.root);
     this.camera.add(this.playerRig.fpsViewmodel);
 
-    // 9. Blueprint Preview Ghosts (all 7 PlacementKinds)
+    // 9. Blueprint Preview Ghosts (all 7 PlacementKinds, surface-only)
     for (const kind of ALL_PLACEMENT_KINDS) {
       const ghost = createBlueprintGhost(kind);
       ghost.root.visible = false;
-      this.scene.add(ghost.root);
+      this.surfaceGroup.add(ghost.root);
       this.blueprintGhosts.set(kind, ghost);
     }
 
-    // 10. GPU Drag/Gravity Particles, Summit Beacon Finale & 1-Draw-Call GPU Snowfall
+    // 10. GPU Drag/Gravity Particles, Summit Beacon Finale, Snowfall & Surface Cave Mouth
     this.gpuParticles = new MistyRidgeGpuParticles(
       this.scene,
       this.env,
@@ -446,9 +470,27 @@ export class MistyRidgeScene {
       cameraShakeEnabled
     );
     this.summitBeacon = createSummitBeaconVisual(this.env);
-    this.scene.add(this.summitBeacon.root);
+    this.surfaceGroup.add(this.summitBeacon.root);
     this.snowfall = createSnowfallSystem(this.env);
-    this.scene.add(this.snowfall.points);
+    this.surfaceGroup.add(this.snowfall.points);
+    this.surfaceCaveMouth = createSurfaceCaveMouth(
+      this.env,
+      this.boulders.material,
+      this.darkWoodMat
+    );
+    this.surfaceGroup.add(this.surfaceCaveMouth);
+
+    // 10b. Deep Mine Cave Group (Swapped Zero-Overlap Space, hidden until player enters!)
+    this.caveSystem = createCaveSceneSystem(
+      this.env,
+      initialWorld,
+      this.ironVeinGeo,
+      this.ironVeinMat,
+      this.coalVeinGeo,
+      this.coalVeinMat,
+      this.darkWoodMat
+    );
+    this.scene.add(this.caveSystem.caveGroup);
 
     // 11. Populate Initial Seeded Forest, Boulders & Berry Bushes
     this.rebuildWorldNodes(initialWorld);
@@ -472,6 +514,54 @@ export class MistyRidgeScene {
     };
   }
 
+  public getGpuMemoryStats(): {
+    geometries: number;
+    textures: number;
+    programs: number;
+    drawCalls: number;
+    triangles: number;
+  } {
+    return {
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+      programs: this.renderer.info.programs?.length ?? 0,
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+    };
+  }
+
+  /**
+   * Zero-Overlap Zone Swap called under the 0.35s black fade overlay:
+   * toggles `surfaceGroup.visible` vs `caveGroup.visible` and pre-compiles cave shaders once!
+   */
+  public onZoneSwitched(
+    world: WorldState,
+    cameraMode: CameraMode,
+    tpsCamDist: number
+  ): void {
+    const inCave = world.activeZone === "CAVE";
+    this.surfaceGroup.visible = !inCave;
+    this.caveSystem.caveGroup.visible = inCave;
+
+    if (inCave) {
+      this.mainDirLight.castShadow = false;
+      this.caveSystem.syncVeins(world);
+    } else {
+      this.mainDirLight.castShadow =
+        GRAPHICS_PRESETS[this.graphicsQuality].shadowsEnabled;
+    }
+
+    this.updateAtmosphereAndFireUniforms(world);
+    this.syncDynamicEntities(world);
+    this.updatePlayerAndCamera(world, cameraMode, tpsCamDist, 0.016);
+
+    // Pre-compile cave shaders while the black fade screen is solid opaque (zero stutter!)
+    if (inCave && !this.caveShadersWarmedUp) {
+      this.renderer.compile(this.scene, this.camera);
+      this.caveShadersWarmedUp = true;
+    }
+  }
+
   public applyGraphicsQuality(quality: GraphicsQuality): void {
     const prevQuality = this.graphicsQuality;
     this.graphicsQuality = quality;
@@ -484,7 +574,8 @@ export class MistyRidgeScene {
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = preset.shadowsEnabled;
 
-    this.mainDirLight.castShadow = preset.shadowsEnabled;
+    this.mainDirLight.castShadow =
+      this.lastKnownWorld.activeZone === "CAVE" ? false : preset.shadowsEnabled;
     if (
       this.mainDirLight.shadow.mapSize.width !== preset.shadowMapSize ||
       this.mainDirLight.shadow.mapSize.height !== preset.shadowMapSize
@@ -721,53 +812,67 @@ export class MistyRidgeScene {
     shaftMesh.instanceMatrix.needsUpdate = true;
     crownMesh.instanceMatrix.needsUpdate = true;
     spireMesh.instanceMatrix.needsUpdate = true;
-    this.scene.add(shaftMesh, crownMesh, spireMesh);
+    this.surfaceGroup.add(shaftMesh, crownMesh, spireMesh);
   }
 
   /** Rebuilds 5-Archetype InstancedMesh Forest + Granite Boulders + Rosette Berry Bushes */
   public rebuildWorldNodes(world: WorldState): void {
     this.lastKnownWorld = world;
+    this.surfaceGroup.visible = world.activeZone === "SURFACE";
+    this.caveSystem.caveGroup.visible = world.activeZone === "CAVE";
 
     for (const batch of this.treeBatches.values()) {
-      this.scene.remove(batch.trunkMesh, batch.cardsMesh);
+      this.surfaceGroup.remove(batch.trunkMesh, batch.cardsMesh);
       batch.trunkMesh.dispose();
       batch.cardsMesh.dispose();
     }
     this.treeBatches.clear();
 
     if (this.fiberInstancedMesh) {
-      this.scene.remove(this.fiberInstancedMesh);
+      this.surfaceGroup.remove(this.fiberInstancedMesh);
       this.fiberInstancedMesh.dispose();
       this.fiberInstancedMesh = null;
     }
     if (this.ironVeinInstancedMesh) {
-      this.scene.remove(this.ironVeinInstancedMesh);
+      this.surfaceGroup.remove(this.ironVeinInstancedMesh);
       this.ironVeinInstancedMesh.dispose();
       this.ironVeinInstancedMesh = null;
     }
+    if (this.coalVeinInstancedMesh) {
+      this.surfaceGroup.remove(this.coalVeinInstancedMesh);
+      this.coalVeinInstancedMesh.dispose();
+      this.coalVeinInstancedMesh = null;
+    }
     if (this.frostCrystalInstancedMesh) {
-      this.scene.remove(this.frostCrystalInstancedMesh);
+      this.surfaceGroup.remove(this.frostCrystalInstancedMesh);
       this.frostCrystalInstancedMesh.dispose();
       this.frostCrystalInstancedMesh = null;
     }
 
-    for (const obj of this.rockVisuals.values()) this.scene.remove(obj);
+    for (const obj of this.rockVisuals.values()) this.surfaceGroup.remove(obj);
     this.rockVisuals.clear();
-    for (const b of this.bushVisuals.values()) this.scene.remove(b.root);
+    for (const b of this.bushVisuals.values()) this.surfaceGroup.remove(b.root);
     this.bushVisuals.clear();
     for (const ft of this.fallingTreeVisuals.values()) {
-      this.scene.remove(ft);
+      this.surfaceGroup.remove(ft);
       disposeFallingTreeGroup(ft);
     }
     this.fallingTreeVisuals.clear();
-    for (const d of this.dropVisuals.values()) this.scene.remove(d);
+    for (const d of this.dropVisuals.values()) {
+      d.mesh.parent?.remove(d.mesh);
+    }
     this.dropVisuals.clear();
-    for (const c of this.campfireVisuals.values()) this.scene.remove(c.root);
+    for (const c of this.campfireVisuals.values()) this.surfaceGroup.remove(c.root);
     this.campfireVisuals.clear();
-    for (const f of this.structureVisuals.values()) this.scene.remove(f);
+    for (const f of this.structureVisuals.values()) this.surfaceGroup.remove(f);
     this.structureVisuals.clear();
-    for (const m of this.monsterVisuals.values()) this.scene.remove(m.rig.root);
+    for (const m of this.monsterVisuals.values()) {
+      m.rig.root.parent?.remove(m.rig.root);
+    }
     this.monsterVisuals.clear();
+
+    // Refresh cave vein visibility cleanly without recreating cave geometry
+    this.caveSystem.syncVeins(world);
 
     // 1. 5-Archetype Painterly Forest InstancedMeshes grouped by TreeKind (0 solid cores!)
     const groupedIndices: Record<TreeKind, number[]> = {
@@ -848,7 +953,7 @@ export class MistyRidgeScene {
       if (cardsMesh.instanceColor) cardsMesh.instanceColor.needsUpdate = true;
 
       this.treeBatches.set(kind, { trunkMesh, cardsMesh });
-      this.scene.add(trunkMesh, cardsMesh);
+      this.surfaceGroup.add(trunkMesh, cardsMesh);
     }
 
     // 2. Sculpted Warm-Cool Granite Mossy Boulders (3 variants)
@@ -869,7 +974,7 @@ export class MistyRidgeScene {
         obj.castShadow = true;
         obj.receiveShadow = true;
       }
-      this.scene.add(obj);
+      this.surfaceGroup.add(obj);
       this.rockVisuals.set(r.id, obj);
     }
 
@@ -889,7 +994,7 @@ export class MistyRidgeScene {
       vis.root.rotation.y = b.yaw;
       vis.root.scale.setScalar(b.scale);
       vis.berriesGroup.visible = b.hasBerries;
-      this.scene.add(vis.root);
+      this.surfaceGroup.add(vis.root);
       this.bushVisuals.set(b.id, vis);
     }
 
@@ -921,10 +1026,10 @@ export class MistyRidgeScene {
       }
       fMesh.instanceMatrix.needsUpdate = true;
       this.fiberInstancedMesh = fMesh;
-      this.scene.add(fMesh);
+      this.surfaceGroup.add(fMesh);
     }
 
-    // 5. InstancedMesh Rare Iron Ore Veins (1 draw call for all veins!)
+    // 5. InstancedMesh Rare Iron Ore Veins (1 draw call for all surface veins!)
     if (world.ironVeins.length > 0) {
       const ivMesh = new THREE.InstancedMesh(
         this.ironVeinGeo,
@@ -952,7 +1057,38 @@ export class MistyRidgeScene {
       }
       ivMesh.instanceMatrix.needsUpdate = true;
       this.ironVeinInstancedMesh = ivMesh;
-      this.scene.add(ivMesh);
+      this.surfaceGroup.add(ivMesh);
+    }
+
+    // 5a. InstancedMesh Surface Coal Veins (1 draw call!)
+    if (world.coalVeins.length > 0) {
+      const cvMesh = new THREE.InstancedMesh(
+        this.coalVeinGeo,
+        this.coalVeinMat,
+        world.coalVeins.length
+      );
+      cvMesh.castShadow = true;
+      cvMesh.receiveShadow = true;
+      cvMesh.frustumCulled = false;
+      this.coalVisibleCache = new Array<boolean>(world.coalVeins.length);
+      for (let i = 0; i < world.coalVeins.length; i++) {
+        const cv = world.coalVeins[i];
+        const vis = !cv.depleted;
+        this.coalVisibleCache[i] = vis;
+        if (vis) {
+          this.tmpPos.set(cv.x, cv.y, cv.z);
+          this.tmpEuler.set(0, cv.yaw, 0);
+          this.tmpQuat.setFromEuler(this.tmpEuler);
+          this.tmpScale.setScalar(cv.scale);
+          this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+          cvMesh.setMatrixAt(i, this.tmpMat);
+        } else {
+          cvMesh.setMatrixAt(i, ZERO_MATRIX);
+        }
+      }
+      cvMesh.instanceMatrix.needsUpdate = true;
+      this.coalVeinInstancedMesh = cvMesh;
+      this.surfaceGroup.add(cvMesh);
     }
 
     // 5b. InstancedMesh Snow Peak Frost Crystals (1 draw call for all 10 crystal nodes!)
@@ -985,7 +1121,7 @@ export class MistyRidgeScene {
       }
       fcMesh.instanceMatrix.needsUpdate = true;
       this.frostCrystalInstancedMesh = fcMesh;
-      this.scene.add(fcMesh);
+      this.surfaceGroup.add(fcMesh);
     }
 
     // 6. Sync grass suppression & flora around new world seed
@@ -998,6 +1134,31 @@ export class MistyRidgeScene {
   }
 
   private updateAtmosphereAndFireUniforms(state: WorldState): void {
+    if (state.activeZone === "CAVE") {
+      // Subterranean Deep Blue Cave Atmosphere (forces reliance on Torch / Iron Lantern!)
+      this.env.uTime.value = this.elapsed;
+      this.env.uNightBlend.value = 1.0;
+      this.env.uSunsetBlend.value = 0.0;
+      this.env.uSunDir.value.set(0.15, 0.96, 0.2).normalize();
+      this.env.uSunTint.value.setHex(0x284d78);
+      this.env.uShade.value.setHex(0x091324);
+      this.env.uSkyZenith.value.setHex(0x050a14);
+      this.env.uSkyHorizon.value.setHex(0x0c1c30);
+      this.env.uFogColor.value.setHex(0x071120);
+      this.env.uFogDensity.value = 0.028;
+      this.env.uCampfireInt0.value = 0;
+      this.env.uCampfireInt1.value = 0;
+
+      (this.scene.background as THREE.Color).setHex(0x050a14);
+      this.mainDirLight.color.setHex(0x3a6a9c);
+      this.mainDirLight.intensity = 0.14;
+      this.mainDirLight.castShadow = false;
+      this.hemiLight.color.setHex(0x132b4a);
+      this.hemiLight.groundColor.setHex(0x060c17);
+      this.hemiLight.intensity = 0.28;
+      return;
+    }
+
     const snap = evaluatePainterlyAtmosphere(
       this.env,
       state.dayTime,
@@ -1089,52 +1250,71 @@ export class MistyRidgeScene {
       c.distSq = 0; // Player hand light always prioritized
     }
 
-    for (let i = 0; i < state.structures.length && count < cap; i++) {
-      const s = state.structures[i];
-      if (s.kind === "CAMPFIRE" && s.fuel > 0) {
-        const fuelRatio = Math.min(1, s.fuel / 45);
-        const flick = computeFireFlicker(this.elapsed, s.x + s.z);
-        const dx = s.x - cx;
-        const dy = s.y + 1.15 - cy;
-        const dz = s.z - cz;
+    if (state.activeZone === "CAVE") {
+      // Feed closest glowing subterranean crystals into the strict 4-PointLight pool (0 castShadow!)
+      const guides = this.caveSystem.guideLights;
+      for (let i = 0; i < guides.length && count < cap; i++) {
+        const g = guides[i];
+        const dx = g.x - cx;
+        const dy = g.y - cy;
+        const dz = g.z - cz;
         const c = this.lightCandidates[count++];
-        c.x = s.x;
-        c.y = s.y + 1.15;
-        c.z = s.z;
-        c.colorHex = 0xff8a30;
-        c.intensity = (10 + fuelRatio * 9) * flick;
-        c.distance = 18;
-        c.distSq = dx * dx + dy * dy + dz * dz;
-      } else if (s.kind === "FURNACE") {
-        const flick = computeFireFlicker(this.elapsed, s.x * 1.3 + s.z);
-        const dx = s.x - cx;
-        const dy = s.y + 0.65 - cy;
-        const dz = s.z - cz;
-        const c = this.lightCandidates[count++];
-        c.x = s.x;
-        c.y = s.y + 0.65;
-        c.z = s.z;
-        c.colorHex = 0xff6b26;
-        c.intensity = 7.5 * flick;
-        c.distance = 12;
+        c.x = g.x;
+        c.y = g.y;
+        c.z = g.z;
+        c.colorHex = 0x22e3d8;
+        c.intensity = 6.2;
+        c.distance = 15;
         c.distSq = dx * dx + dy * dy + dz * dz;
       }
-    }
+    } else {
+      for (let i = 0; i < state.structures.length && count < cap; i++) {
+        const s = state.structures[i];
+        if (s.kind === "CAMPFIRE" && s.fuel > 0) {
+          const fuelRatio = Math.min(1, s.fuel / 45);
+          const flick = computeFireFlicker(this.elapsed, s.x + s.z);
+          const dx = s.x - cx;
+          const dy = s.y + 1.15 - cy;
+          const dz = s.z - cz;
+          const c = this.lightCandidates[count++];
+          c.x = s.x;
+          c.y = s.y + 1.15;
+          c.z = s.z;
+          c.colorHex = 0xff8a30;
+          c.intensity = (10 + fuelRatio * 9) * flick;
+          c.distance = 18;
+          c.distSq = dx * dx + dy * dy + dz * dz;
+        } else if (s.kind === "FURNACE") {
+          const flick = computeFireFlicker(this.elapsed, s.x * 1.3 + s.z);
+          const dx = s.x - cx;
+          const dy = s.y + 0.65 - cy;
+          const dz = s.z - cz;
+          const c = this.lightCandidates[count++];
+          c.x = s.x;
+          c.y = s.y + 0.65;
+          c.z = s.z;
+          c.colorHex = 0xff6b26;
+          c.intensity = 7.5 * flick;
+          c.distance = 12;
+          c.distSq = dx * dx + dy * dy + dz * dz;
+        }
+      }
 
-    // Feed glowing Summit Beacon into strict 4-PointLight pool when DEFENDING or LIT!
-    if (state.beacon.status !== "UNLIT" && count < cap) {
-      const b = state.beacon;
-      const dx = b.x - cx;
-      const dy = b.y + 4.5 - cy;
-      const dz = b.z - cz;
-      const c = this.lightCandidates[count++];
-      c.x = b.x;
-      c.y = b.y + 4.5;
-      c.z = b.z;
-      c.colorHex = b.status === "LIT" ? 0xcffafe : 0x38bdf8;
-      c.intensity = b.status === "LIT" ? 26 : 20;
-      c.distance = 26;
-      c.distSq = dx * dx + dy * dy + dz * dz;
+      // Feed glowing Summit Beacon into strict 4-PointLight pool when DEFENDING or LIT!
+      if (state.beacon.status !== "UNLIT" && count < cap) {
+        const b = state.beacon;
+        const dx = b.x - cx;
+        const dy = b.y + 4.5 - cy;
+        const dz = b.z - cz;
+        const c = this.lightCandidates[count++];
+        c.x = b.x;
+        c.y = b.y + 4.5;
+        c.z = b.z;
+        c.colorHex = b.status === "LIT" ? 0xcffafe : 0x38bdf8;
+        c.intensity = b.status === "LIT" ? 26 : 20;
+        c.distance = 26;
+        c.distSq = dx * dx + dy * dy + dz * dz;
+      }
     }
 
     // Partial selection sort for closest MAX_DYNAMIC_POINT_LIGHTS (zero allocations!)
@@ -1165,169 +1345,200 @@ export class MistyRidgeScene {
   }
 
   private syncDynamicEntities(state: WorldState): void {
-    // 1. Hide felled trees across their exact TreeKind InstancedMesh batch (0 alloc!)
-    if (this.treeBatches.size > 0) {
-      this.scratchDirtyKinds.clear();
-      for (let i = 0; i < state.trees.length; i++) {
-        const alive = state.trees[i].alive;
-        if (this.treeAliveCache[i] !== alive) {
-          this.treeAliveCache[i] = alive;
-          if (!alive) {
-            const slotInfo = this.treeSlotLookup[i];
-            const batch = slotInfo ? this.treeBatches.get(slotInfo.kind) : undefined;
-            if (batch && slotInfo) {
-              batch.trunkMesh.setMatrixAt(slotInfo.slot, ZERO_MATRIX);
-              batch.cardsMesh.setMatrixAt(slotInfo.slot, ZERO_MATRIX);
-              this.scratchDirtyKinds.add(slotInfo.kind);
+    const inCave = state.activeZone === "CAVE";
+
+    if (inCave) {
+      // Strictly ONLY sync Cave veins while inside Cave (zero surface CPU work!)
+      this.caveSystem.syncVeins(state);
+    } else {
+      // 1. Hide felled trees across their exact TreeKind InstancedMesh batch (0 alloc!)
+      if (this.treeBatches.size > 0) {
+        this.scratchDirtyKinds.clear();
+        for (let i = 0; i < state.trees.length; i++) {
+          const alive = state.trees[i].alive;
+          if (this.treeAliveCache[i] !== alive) {
+            this.treeAliveCache[i] = alive;
+            if (!alive) {
+              const slotInfo = this.treeSlotLookup[i];
+              const batch = slotInfo ? this.treeBatches.get(slotInfo.kind) : undefined;
+              if (batch && slotInfo) {
+                batch.trunkMesh.setMatrixAt(slotInfo.slot, ZERO_MATRIX);
+                batch.cardsMesh.setMatrixAt(slotInfo.slot, ZERO_MATRIX);
+                this.scratchDirtyKinds.add(slotInfo.kind);
+              }
             }
           }
         }
-      }
-      for (const kind of this.scratchDirtyKinds) {
-        const batch = this.treeBatches.get(kind);
-        if (batch) {
-          batch.trunkMesh.instanceMatrix.needsUpdate = true;
-          batch.cardsMesh.instanceMatrix.needsUpdate = true;
-        }
-      }
-    }
-
-    // 1b. Sync Fiber & Iron Ore Vein InstancedMeshes (harvest / deplete / slow regrow)
-    if (this.fiberInstancedMesh) {
-      let dirtyFiber = false;
-      for (let i = 0; i < state.fibers.length; i++) {
-        const f = state.fibers[i];
-        const vis = !f.harvested;
-        if (this.fiberVisibleCache[i] !== vis) {
-          this.fiberVisibleCache[i] = vis;
-          if (vis) {
-            this.tmpPos.set(f.x, f.y, f.z);
-            this.tmpEuler.set(0, f.yaw, 0);
-            this.tmpQuat.setFromEuler(this.tmpEuler);
-            this.tmpScale.setScalar(f.scale);
-            this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
-            this.fiberInstancedMesh.setMatrixAt(i, this.tmpMat);
-          } else {
-            this.fiberInstancedMesh.setMatrixAt(i, ZERO_MATRIX);
+        for (const kind of this.scratchDirtyKinds) {
+          const batch = this.treeBatches.get(kind);
+          if (batch) {
+            batch.trunkMesh.instanceMatrix.needsUpdate = true;
+            batch.cardsMesh.instanceMatrix.needsUpdate = true;
           }
-          dirtyFiber = true;
         }
       }
-      if (dirtyFiber) this.fiberInstancedMesh.instanceMatrix.needsUpdate = true;
-    }
 
-    if (this.ironVeinInstancedMesh) {
-      let dirtyIron = false;
-      for (let i = 0; i < state.ironVeins.length; i++) {
-        const iv = state.ironVeins[i];
-        const vis = !iv.depleted;
-        if (this.ironVisibleCache[i] !== vis) {
-          this.ironVisibleCache[i] = vis;
-          if (vis) {
-            this.tmpPos.set(iv.x, iv.y, iv.z);
-            this.tmpEuler.set(0, iv.yaw, 0);
-            this.tmpQuat.setFromEuler(this.tmpEuler);
-            this.tmpScale.setScalar(iv.scale);
-            this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
-            this.ironVeinInstancedMesh.setMatrixAt(i, this.tmpMat);
-          } else {
-            this.ironVeinInstancedMesh.setMatrixAt(i, ZERO_MATRIX);
+      // 1b. Sync Surface Fiber, Iron Ore, Coal & Frost Crystal InstancedMeshes
+      if (this.fiberInstancedMesh) {
+        let dirtyFiber = false;
+        for (let i = 0; i < state.fibers.length; i++) {
+          const f = state.fibers[i];
+          const vis = !f.harvested;
+          if (this.fiberVisibleCache[i] !== vis) {
+            this.fiberVisibleCache[i] = vis;
+            if (vis) {
+              this.tmpPos.set(f.x, f.y, f.z);
+              this.tmpEuler.set(0, f.yaw, 0);
+              this.tmpQuat.setFromEuler(this.tmpEuler);
+              this.tmpScale.setScalar(f.scale);
+              this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+              this.fiberInstancedMesh.setMatrixAt(i, this.tmpMat);
+            } else {
+              this.fiberInstancedMesh.setMatrixAt(i, ZERO_MATRIX);
+            }
+            dirtyFiber = true;
           }
-          dirtyIron = true;
         }
+        if (dirtyFiber) this.fiberInstancedMesh.instanceMatrix.needsUpdate = true;
       }
-      if (dirtyIron) this.ironVeinInstancedMesh.instanceMatrix.needsUpdate = true;
-    }
 
-    if (this.frostCrystalInstancedMesh) {
-      let dirtyCrystal = false;
-      for (let i = 0; i < state.frostCrystals.length; i++) {
-        const fc = state.frostCrystals[i];
-        const vis = !fc.harvested;
-        if (this.frostCrystalVisibleCache[i] !== vis) {
-          this.frostCrystalVisibleCache[i] = vis;
-          if (vis) {
-            this.tmpPos.set(fc.x, fc.y, fc.z);
-            this.tmpEuler.set(0, fc.yaw, 0);
-            this.tmpQuat.setFromEuler(this.tmpEuler);
-            this.tmpScale.setScalar(fc.scale);
-            this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
-            this.frostCrystalInstancedMesh.setMatrixAt(i, this.tmpMat);
-          } else {
-            this.frostCrystalInstancedMesh.setMatrixAt(i, ZERO_MATRIX);
+      if (this.ironVeinInstancedMesh) {
+        let dirtyIron = false;
+        for (let i = 0; i < state.ironVeins.length; i++) {
+          const iv = state.ironVeins[i];
+          const vis = !iv.depleted;
+          if (this.ironVisibleCache[i] !== vis) {
+            this.ironVisibleCache[i] = vis;
+            if (vis) {
+              this.tmpPos.set(iv.x, iv.y, iv.z);
+              this.tmpEuler.set(0, iv.yaw, 0);
+              this.tmpQuat.setFromEuler(this.tmpEuler);
+              this.tmpScale.setScalar(iv.scale);
+              this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+              this.ironVeinInstancedMesh.setMatrixAt(i, this.tmpMat);
+            } else {
+              this.ironVeinInstancedMesh.setMatrixAt(i, ZERO_MATRIX);
+            }
+            dirtyIron = true;
           }
-          dirtyCrystal = true;
+        }
+        if (dirtyIron) this.ironVeinInstancedMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      if (this.coalVeinInstancedMesh) {
+        let dirtyCoal = false;
+        for (let i = 0; i < state.coalVeins.length; i++) {
+          const cv = state.coalVeins[i];
+          const vis = !cv.depleted;
+          if (this.coalVisibleCache[i] !== vis) {
+            this.coalVisibleCache[i] = vis;
+            if (vis) {
+              this.tmpPos.set(cv.x, cv.y, cv.z);
+              this.tmpEuler.set(0, cv.yaw, 0);
+              this.tmpQuat.setFromEuler(this.tmpEuler);
+              this.tmpScale.setScalar(cv.scale);
+              this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+              this.coalVeinInstancedMesh.setMatrixAt(i, this.tmpMat);
+            } else {
+              this.coalVeinInstancedMesh.setMatrixAt(i, ZERO_MATRIX);
+            }
+            dirtyCoal = true;
+          }
+        }
+        if (dirtyCoal) this.coalVeinInstancedMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      if (this.frostCrystalInstancedMesh) {
+        let dirtyCrystal = false;
+        for (let i = 0; i < state.frostCrystals.length; i++) {
+          const fc = state.frostCrystals[i];
+          const vis = !fc.harvested;
+          if (this.frostCrystalVisibleCache[i] !== vis) {
+            this.frostCrystalVisibleCache[i] = vis;
+            if (vis) {
+              this.tmpPos.set(fc.x, fc.y, fc.z);
+              this.tmpEuler.set(0, fc.yaw, 0);
+              this.tmpQuat.setFromEuler(this.tmpEuler);
+              this.tmpScale.setScalar(fc.scale);
+              this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+              this.frostCrystalInstancedMesh.setMatrixAt(i, this.tmpMat);
+            } else {
+              this.frostCrystalInstancedMesh.setMatrixAt(i, ZERO_MATRIX);
+            }
+            dirtyCrystal = true;
+          }
+        }
+        if (dirtyCrystal) {
+          this.frostCrystalInstancedMesh.instanceMatrix.needsUpdate = true;
         }
       }
-      if (dirtyCrystal) {
-        this.frostCrystalInstancedMesh.instanceMatrix.needsUpdate = true;
+
+      // 2. Sync Boulder & Berry Bush visibility
+      for (const r of state.rocks) {
+        const m = this.rockVisuals.get(r.id);
+        if (m) m.visible = !r.collected;
+      }
+      for (const b of state.berryBushes) {
+        const vis = this.bushVisuals.get(b.id);
+        if (vis) vis.berriesGroup.visible = b.hasBerries;
+      }
+
+      // 3. Standalone Painterly Falling Trees (0 per-frame Set alloc!)
+      this.scratchFallingIds.clear();
+      for (const ft of state.fallingTrees) {
+        this.scratchFallingIds.add(ft.id);
+        let mesh = this.fallingTreeVisuals.get(ft.id);
+        if (!mesh) {
+          const srcTree = state.trees.find((t) => t.id === ft.id);
+          const seedOffset = srcTree?.seedOffset ?? 0;
+          computeTreeInstanceColor(
+            ft.kind,
+            seedOffset,
+            state.worldSeed,
+            this.tmpColor,
+            ft.y
+          );
+          mesh = createPainterlyFallingTree(
+            this.forestAssets,
+            this.env,
+            ft.kind,
+            this.tmpColor
+          );
+          const spec = TREE_ARCHETYPES[ft.kind];
+          const scaleXZ = ft.trunkRadius / spec.baseTrunkRadius;
+          const scaleY = ft.height / spec.baseHeight;
+          mesh.position.set(ft.x, ft.y, ft.z);
+          mesh.scale.set(scaleXZ, scaleY, scaleXZ);
+          this.surfaceGroup.add(mesh);
+          this.fallingTreeVisuals.set(ft.id, mesh);
+        }
+        const fp = getFallingTreeFootprint(ft);
+        this.tmpAxis.set(ft.fallDirZ, 0, -ft.fallDirX).normalize();
+        this.tmpTiltQuat.setFromAxisAngle(this.tmpAxis, fp.tiltAngle);
+        this.tmpEuler.set(ft.leanX, ft.yaw, ft.leanZ, "YXZ");
+        this.tmpYawQuat.setFromEuler(this.tmpEuler);
+        mesh.quaternion.copy(this.tmpTiltQuat).multiply(this.tmpYawQuat);
+      }
+      for (const [id, mesh] of this.fallingTreeVisuals.entries()) {
+        if (!this.scratchFallingIds.has(id)) {
+          this.surfaceGroup.remove(mesh);
+          disposeFallingTreeGroup(mesh);
+          this.fallingTreeVisuals.delete(id);
+        }
       }
     }
 
-    // 2. Sync Boulder & Berry Bush visibility
-    for (const r of state.rocks) {
-      const m = this.rockVisuals.get(r.id);
-      if (m) m.visible = !r.collected;
-    }
-    for (const b of state.berryBushes) {
-      const vis = this.bushVisuals.get(b.id);
-      if (vis) vis.berriesGroup.visible = b.hasBerries;
-    }
-
-    // 3. Standalone Painterly Falling Trees (0 per-frame Set alloc!)
-    this.scratchFallingIds.clear();
-    for (const ft of state.fallingTrees) {
-      this.scratchFallingIds.add(ft.id);
-      let mesh = this.fallingTreeVisuals.get(ft.id);
-      if (!mesh) {
-        const srcTree = state.trees.find((t) => t.id === ft.id);
-        const seedOffset = srcTree?.seedOffset ?? 0;
-        computeTreeInstanceColor(
-          ft.kind,
-          seedOffset,
-          state.worldSeed,
-          this.tmpColor,
-          ft.y
-        );
-        mesh = createPainterlyFallingTree(
-          this.forestAssets,
-          this.env,
-          ft.kind,
-          this.tmpColor
-        );
-        const spec = TREE_ARCHETYPES[ft.kind];
-        const scaleXZ = ft.trunkRadius / spec.baseTrunkRadius;
-        const scaleY = ft.height / spec.baseHeight;
-        mesh.position.set(ft.x, ft.y, ft.z);
-        mesh.scale.set(scaleXZ, scaleY, scaleXZ);
-        this.scene.add(mesh);
-        this.fallingTreeVisuals.set(ft.id, mesh);
-      }
-      const fp = getFallingTreeFootprint(ft);
-      this.tmpAxis.set(ft.fallDirZ, 0, -ft.fallDirX).normalize();
-      this.tmpTiltQuat.setFromAxisAngle(this.tmpAxis, fp.tiltAngle);
-      this.tmpEuler.set(ft.leanX, ft.yaw, ft.leanZ, "YXZ");
-      this.tmpYawQuat.setFromEuler(this.tmpEuler);
-      mesh.quaternion.copy(this.tmpTiltQuat).multiply(this.tmpYawQuat);
-    }
-    for (const [id, mesh] of this.fallingTreeVisuals.entries()) {
-      if (!this.scratchFallingIds.has(id)) {
-        this.scene.remove(mesh);
-        disposeFallingTreeGroup(mesh);
-        this.fallingTreeVisuals.delete(id);
-      }
-    }
-
-    // 4. Loose Resource Drops on Ground (all 7 DropKinds!)
+    // 4. Loose Resource Drops (parented to surfaceGroup or caveGroup -> ZERO recreation on zone swap!)
     this.scratchDropIds.clear();
     for (const d of state.drops) {
       this.scratchDropIds.add(d.id);
-      let mesh = this.dropVisuals.get(d.id);
-      if (!mesh) {
-        mesh = createDropMesh(
+      if (d.zone !== state.activeZone) continue;
+      let entry = this.dropVisuals.get(d.id);
+      if (!entry) {
+        const mesh = createDropMesh(
           d.kind,
           this.woodMat,
-          this.dropStoneMat,
+          d.kind === "COAL" ? this.coalVeinMat : this.dropStoneMat,
           this.berryMat,
           this.fiberMat,
           this.ironVeinMat,
@@ -1335,119 +1546,133 @@ export class MistyRidgeScene {
           this.meatMat,
           this.frostCrystalMat
         );
-        this.scene.add(mesh);
-        this.dropVisuals.set(d.id, mesh);
+        const targetGroup =
+          d.zone === "CAVE" ? this.caveSystem.caveGroup : this.surfaceGroup;
+        targetGroup.add(mesh);
+        entry = { zone: d.zone, mesh };
+        this.dropVisuals.set(d.id, entry);
       }
-      mesh.position.set(
+      entry.mesh.position.set(
         d.x,
         d.y + Math.sin(this.elapsed * 3.5 + d.x) * 0.04,
         d.z
       );
-      mesh.rotation.y = this.elapsed * 0.9 + d.z;
+      entry.mesh.rotation.y = this.elapsed * 0.9 + d.z;
     }
-    for (const [id, mesh] of this.dropVisuals.entries()) {
+    for (const [id, entry] of this.dropVisuals.entries()) {
       if (!this.scratchDropIds.has(id)) {
-        this.scene.remove(mesh);
+        entry.mesh.parent?.remove(entry.mesh);
         this.dropVisuals.delete(id);
       }
     }
 
-    // 5. Built Structures (All 7 Types: Campfire, Fence, Stone Wall, Workbench, Furnace, Spike Trap, Shelter)
-    const campTpl = this.loadedAssets?.campfireTemplate ?? null;
-    const fenceTpl = this.loadedAssets?.fenceTemplate ?? null;
-    this.scratchCampIds.clear();
-    this.scratchStructIds.clear();
+    // 5. Built Structures (Surface only — skipped while inside Cave!)
+    if (!inCave) {
+      const campTpl = this.loadedAssets?.campfireTemplate ?? null;
+      const fenceTpl = this.loadedAssets?.fenceTemplate ?? null;
+      this.scratchCampIds.clear();
+      this.scratchStructIds.clear();
 
-    for (const s of state.structures) {
-      if (s.kind === "CAMPFIRE") {
-        this.scratchCampIds.add(s.id);
-        let vis = this.campfireVisuals.get(s.id);
-        if (!vis) {
-          vis = createCampfireVisual(this.dropStoneMat, this.woodMat, campTpl);
-          vis.root.position.set(s.x, s.y, s.z);
-          vis.root.rotation.y = s.yaw;
-          this.scene.add(vis.root);
-          this.campfireVisuals.set(s.id, vis);
-        }
-        const fuelRatio = Math.min(1, s.fuel / 45);
-        const lit = s.fuel > 0;
-        vis.flameGroup.visible = lit;
-        if (lit) {
-          const flicker = computeFireFlicker(this.elapsed, s.x + s.z);
-          vis.flameGroup.scale.set(
-            0.72 + fuelRatio * 0.35,
-            (0.68 + fuelRatio * 0.45) * flicker,
-            0.72 + fuelRatio * 0.35
-          );
-        }
-      } else {
-        this.scratchStructIds.add(s.id);
-        let mesh = this.structureVisuals.get(s.id);
-        if (!mesh) {
-          if (s.kind === "WORKBENCH") {
-            mesh = createWorkbenchMesh(
-              this.woodMat,
-              this.darkWoodMat,
-              this.ironVeinMat
-            );
-          } else if (s.kind === "FURNACE") {
-            mesh = createFurnaceMesh(this.darkStoneMat).root;
-          } else if (s.kind === "SPIKE_TRAP") {
-            mesh = createSpikeTrapMesh(this.woodMat, this.darkWoodMat);
-          } else if (s.kind === "SHELTER") {
-            mesh = createShelterMesh(this.woodMat, this.hideMat);
-          } else if (s.kind === "STONE_WALL") {
-            mesh = createStoneWallMesh(this.dropStoneMat, this.darkStoneMat);
-          } else {
-            mesh = createFenceMesh(this.woodMat, fenceTpl);
+      for (const s of state.structures) {
+        if (s.kind === "CAMPFIRE") {
+          this.scratchCampIds.add(s.id);
+          let vis = this.campfireVisuals.get(s.id);
+          if (!vis) {
+            vis = createCampfireVisual(this.dropStoneMat, this.woodMat, campTpl);
+            vis.root.position.set(s.x, s.y, s.z);
+            vis.root.rotation.y = s.yaw;
+            this.surfaceGroup.add(vis.root);
+            this.campfireVisuals.set(s.id, vis);
           }
-          mesh.position.set(s.x, s.y, s.z);
-          mesh.rotation.y = s.yaw;
-          this.scene.add(mesh);
-          this.structureVisuals.set(s.id, mesh);
+          const fuelRatio = Math.min(1, s.fuel / 45);
+          const lit = s.fuel > 0;
+          vis.flameGroup.visible = lit;
+          if (lit) {
+            const flicker = computeFireFlicker(this.elapsed, s.x + s.z);
+            vis.flameGroup.scale.set(
+              0.72 + fuelRatio * 0.35,
+              (0.68 + fuelRatio * 0.45) * flicker,
+              0.72 + fuelRatio * 0.35
+            );
+          }
+        } else {
+          this.scratchStructIds.add(s.id);
+          let mesh = this.structureVisuals.get(s.id);
+          if (!mesh) {
+            if (s.kind === "WORKBENCH") {
+              mesh = createWorkbenchMesh(
+                this.woodMat,
+                this.darkWoodMat,
+                this.ironVeinMat
+              );
+            } else if (s.kind === "FURNACE") {
+              mesh = createFurnaceMesh(this.darkStoneMat).root;
+            } else if (s.kind === "SPIKE_TRAP") {
+              mesh = createSpikeTrapMesh(this.woodMat, this.darkWoodMat);
+            } else if (s.kind === "SHELTER") {
+              mesh = createShelterMesh(this.woodMat, this.hideMat);
+            } else if (s.kind === "STONE_WALL") {
+              mesh = createStoneWallMesh(this.dropStoneMat, this.darkStoneMat);
+            } else {
+              mesh = createFenceMesh(this.woodMat, fenceTpl);
+            }
+            mesh.position.set(s.x, s.y, s.z);
+            mesh.rotation.y = s.yaw;
+            this.surfaceGroup.add(mesh);
+            this.structureVisuals.set(s.id, mesh);
+          }
+          if (s.kind === "FENCE" || s.kind === "STONE_WALL") {
+            const hpRatio = s.hp / s.maxHp;
+            mesh.rotation.z = hpRatio < 0.5 ? (1 - hpRatio) * 0.12 : 0;
+          }
         }
-        if (s.kind === "FENCE" || s.kind === "STONE_WALL") {
-          const hpRatio = s.hp / s.maxHp;
-          mesh.rotation.z = hpRatio < 0.5 ? (1 - hpRatio) * 0.12 : 0;
+      }
+
+      for (const [id, vis] of this.campfireVisuals.entries()) {
+        if (!this.scratchCampIds.has(id)) {
+          this.surfaceGroup.remove(vis.root);
+          this.campfireVisuals.delete(id);
+        }
+      }
+      for (const [id, mesh] of this.structureVisuals.entries()) {
+        if (!this.scratchStructIds.has(id)) {
+          this.surfaceGroup.remove(mesh);
+          this.structureVisuals.delete(id);
         }
       }
     }
 
-    for (const [id, vis] of this.campfireVisuals.entries()) {
-      if (!this.scratchCampIds.has(id)) {
-        this.scene.remove(vis.root);
-        this.campfireVisuals.delete(id);
-      }
-    }
-    for (const [id, mesh] of this.structureVisuals.entries()) {
-      if (!this.scratchStructIds.has(id)) {
-        this.scene.remove(mesh);
-        this.structureVisuals.delete(id);
-      }
-    }
-
-    // 6. Forest Stalkers & Snow Peak Frost Wolves (WINDUP telegraph + STRIKE + STAGGERED poses!)
+    // 6. Monsters (Surface Stalker/FrostWolf in surfaceGroup; Cave Brute in caveGroup -> ZERO leak on zone swap!)
     const stalkerTpl = this.loadedAssets?.stalkerTemplate ?? null;
     this.scratchMonsterIds.clear();
     for (const m of state.monsters) {
       this.scratchMonsterIds.add(m.id);
+      if (m.zone !== state.activeZone) continue;
+
       let entry = this.monsterVisuals.get(m.id);
       if (!entry || entry.kind !== m.kind) {
-        if (entry) this.scene.remove(entry.rig.root);
+        if (entry) entry.rig.root.parent?.remove(entry.rig.root);
         const rig =
-          m.kind === "FROST_WOLF"
-            ? createFrostWolfRig(this.env)
-            : createMonsterRig(this.env, stalkerTpl);
-        this.scene.add(rig.root);
-        entry = { kind: m.kind, rig };
+          m.kind === "CAVE_BRUTE"
+            ? createCaveBruteRig(this.env)
+            : m.kind === "FROST_WOLF"
+              ? createFrostWolfRig(this.env)
+              : createMonsterRig(this.env, stalkerTpl);
+        const targetGroup =
+          m.zone === "CAVE" ? this.caveSystem.caveGroup : this.surfaceGroup;
+        targetGroup.add(rig.root);
+        entry = { zone: m.zone, kind: m.kind, rig };
         this.monsterVisuals.set(m.id, entry);
       }
       const rig = entry.rig;
       const isWolf = m.kind === "FROST_WOLF";
+      const isBrute = m.kind === "CAVE_BRUTE";
       rig.root.position.set(m.x, m.y, m.z);
       rig.root.rotation.y = m.yaw;
 
-      const stride = Math.sin(this.elapsed * (isWolf ? 12.5 : 9.5) + m.x) * 0.65;
+      const stride =
+        Math.sin(this.elapsed * (isWolf ? 12.5 : isBrute ? 6.5 : 9.5) + m.x) *
+        (isBrute ? 0.42 : 0.65);
       if (m.staggerTimer > 0) {
         rig.leftLeg.rotation.x = 0.18;
         rig.rightLeg.rotation.x = -0.18;
@@ -1456,18 +1681,18 @@ export class MistyRidgeScene {
         rig.leftArm.rotation.x = -0.65;
         rig.rightArm.rotation.x = -0.55;
       } else if (m.attackPhase === "WINDUP") {
-        // Unmistakable telegraph: crouched rear-up for crisp Timed Parry!
+        // Unmistakable telegraph: crouched rear-up / colossal overhead double-fist slam!
         rig.leftLeg.rotation.x = 0.25;
         rig.rightLeg.rotation.x = -0.25;
-        rig.torso.rotation.x = isWolf ? -0.45 : -0.22;
+        rig.torso.rotation.x = isWolf ? -0.45 : isBrute ? -0.32 : -0.22;
         rig.torso.rotation.z = 0;
-        rig.leftArm.rotation.x = isWolf ? -1.45 : -2.55;
-        rig.rightArm.rotation.x = isWolf ? -1.55 : -2.65;
+        rig.leftArm.rotation.x = isWolf ? -1.45 : isBrute ? -2.85 : -2.55;
+        rig.rightArm.rotation.x = isWolf ? -1.55 : isBrute ? -2.85 : -2.65;
       } else if (m.attackPhase === "STRIKE" || m.attackAnimTimer > 0) {
         const swipe = Math.sin(
           (Math.max(0.01, m.attackAnimTimer) / 0.34) * Math.PI
         );
-        rig.torso.rotation.x = (isWolf ? 0.38 : 0.32) * swipe;
+        rig.torso.rotation.x = (isWolf || isBrute ? 0.42 : 0.32) * swipe;
         rig.torso.rotation.z = 0;
         rig.leftArm.rotation.x = -1.5 * swipe - 0.25;
         rig.rightArm.rotation.x = -1.65 * swipe - 0.25;
@@ -1491,11 +1716,12 @@ export class MistyRidgeScene {
       if (m.hitFlashTimer > 0) mode = "HIT";
       else if (m.attackPhase === "WINDUP") mode = "WINDUP";
       else if (m.staggerTimer > 0) mode = "STAGGERED";
+      else if (m.armorBrokenTimer > 0) mode = "ARMOR_BROKEN";
       rig.setVisualMode(mode);
     }
     for (const [id, entry] of this.monsterVisuals.entries()) {
       if (!this.scratchMonsterIds.has(id)) {
-        this.scene.remove(entry.rig.root);
+        entry.rig.root.parent?.remove(entry.rig.root);
         this.monsterVisuals.delete(id);
       }
     }
@@ -1731,18 +1957,29 @@ export class MistyRidgeScene {
     this.elapsed += dt;
     this.lastKnownWorld = state;
 
+    // Enforce strict zero-overlap visibility & skip all updates for the hidden zone!
+    const inCave = state.activeZone === "CAVE";
+    this.surfaceGroup.visible = !inCave;
+    this.caveSystem.caveGroup.visible = inCave;
+
     this.updateAtmosphereAndFireUniforms(state);
     this.syncDynamicEntities(state);
-    this.summitBeacon.update(state.beacon, this.elapsed);
-    this.snowfall.update(
-      state.player.x,
-      state.player.y,
-      state.player.z,
-      state.player.nearShelter,
-      this.graphicsQuality
-    );
-    this.updatePropShadowCulling(state, dt);
-    this.groundAndGrass.update(state);
+
+    if (inCave) {
+      this.caveSystem.updateVisuals(this.elapsed);
+    } else {
+      this.summitBeacon.update(state.beacon, this.elapsed);
+      this.snowfall.update(
+        state.player.x,
+        state.player.y,
+        state.player.z,
+        state.player.nearShelter,
+        this.graphicsQuality
+      );
+      this.updatePropShadowCulling(state, dt);
+      this.groundAndGrass.update(state);
+    }
+
     this.updatePlayerAndCamera(state, cameraMode, tpsCamDist, dt);
 
     const torchLit =
@@ -1783,27 +2020,32 @@ export class MistyRidgeScene {
   public dispose(): void {
     window.removeEventListener("resize", this.handleResizeBound);
 
-    this.scene.remove(this.sky.dome, this.sky.mountainRing);
-    this.scene.remove(this.groundAndGrass.group);
+    this.surfaceGroup.remove(this.sky.dome, this.sky.mountainRing);
+    this.surfaceGroup.remove(this.groundAndGrass.group);
     for (const batch of this.treeBatches.values()) {
-      this.scene.remove(batch.trunkMesh, batch.cardsMesh);
+      this.surfaceGroup.remove(batch.trunkMesh, batch.cardsMesh);
       batch.trunkMesh.dispose();
       batch.cardsMesh.dispose();
     }
     this.treeBatches.clear();
 
     if (this.fiberInstancedMesh) {
-      this.scene.remove(this.fiberInstancedMesh);
+      this.surfaceGroup.remove(this.fiberInstancedMesh);
       this.fiberInstancedMesh.dispose();
       this.fiberInstancedMesh = null;
     }
     if (this.ironVeinInstancedMesh) {
-      this.scene.remove(this.ironVeinInstancedMesh);
+      this.surfaceGroup.remove(this.ironVeinInstancedMesh);
       this.ironVeinInstancedMesh.dispose();
       this.ironVeinInstancedMesh = null;
     }
+    if (this.coalVeinInstancedMesh) {
+      this.surfaceGroup.remove(this.coalVeinInstancedMesh);
+      this.coalVeinInstancedMesh.dispose();
+      this.coalVeinInstancedMesh = null;
+    }
     if (this.frostCrystalInstancedMesh) {
-      this.scene.remove(this.frostCrystalInstancedMesh);
+      this.surfaceGroup.remove(this.frostCrystalInstancedMesh);
       this.frostCrystalInstancedMesh.dispose();
       this.frostCrystalInstancedMesh = null;
     }
@@ -1813,7 +2055,13 @@ export class MistyRidgeScene {
     }
     this.lightPool.length = 0;
 
-    this.scene.remove(this.summitBeacon.root, this.snowfall.points);
+    this.surfaceGroup.remove(
+      this.summitBeacon.root,
+      this.snowfall.points,
+      this.surfaceCaveMouth
+    );
+    this.scene.remove(this.surfaceGroup, this.caveSystem.caveGroup);
+    this.caveSystem.dispose();
     this.summitBeacon.dispose();
     this.snowfall.dispose();
     this.gpuParticles.dispose();
@@ -1828,6 +2076,8 @@ export class MistyRidgeScene {
     this.fiberMat.dispose();
     this.ironVeinGeo.dispose();
     this.ironVeinMat.dispose();
+    this.coalVeinGeo.dispose();
+    this.coalVeinMat.dispose();
     this.frostCrystalGeo.dispose();
     this.frostCrystalMat.dispose();
     this.berryMat.dispose();

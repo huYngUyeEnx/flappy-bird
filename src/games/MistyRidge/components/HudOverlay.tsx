@@ -4,7 +4,9 @@ import {
   Broadcast,
   Camera,
   CoatHanger,
+  Compass,
   Cube,
+  Diamond,
   Fire,
   FirstAidKit,
   Flame,
@@ -17,6 +19,7 @@ import {
   Lightning,
   MoonStars,
   Shield,
+  Skull,
   Snowflake,
   Sparkle,
   SunHorizon,
@@ -109,32 +112,50 @@ export default function HudOverlay({
         {/* Left: Day / Night Clock + Record + Optional Perf Counter */}
         <div className="flex flex-col items-start gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <div
-              className={`flex items-center gap-2 rounded-xl border px-3 py-2 shadow-sm backdrop-blur-md ${
-                snapshot.isNight
-                  ? "border-sky-400/35 bg-zinc-950/75 text-sky-100"
-                  : "border-amber-300/35 bg-zinc-950/75 text-amber-100"
-              }`}
-            >
-              {snapshot.isNight ? (
-                <MoonStars weight="fill" className="h-4 w-4 text-sky-300" />
-              ) : (
-                <SunHorizon weight="fill" className="h-4 w-4 text-amber-300" />
-              )}
-              <div className="leading-tight">
-                <div className="text-[11px] font-bold uppercase tracking-wider">
-                  {snapshot.isNight
-                    ? `Đêm ${snapshot.dayNumber}`
-                    : `Ngày ${snapshot.dayNumber}`}
-                </div>
-                <div className="font-mono text-[10px] tabular-nums text-zinc-400">
-                  {snapshot.isNight ? "Tới bình minh" : "Tới đêm"}:{" "}
-                  <span className="font-semibold text-zinc-200">
-                    {formatCountdown(snapshot.secondsToPhaseFlip)}
-                  </span>
+            {snapshot.activeZone === "CAVE" ? (
+              <div className="flex items-center gap-2 rounded-xl border border-cyan-400/40 bg-slate-950/85 px-3 py-2 text-cyan-100 shadow-sm backdrop-blur-md">
+                <Compass weight="fill" className="h-4 w-4 text-cyan-300" />
+                <div className="leading-tight">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-cyan-200">
+                    Hang Sâu Hầm Mỏ
+                  </div>
+                  <div className="font-mono text-[10px] text-zinc-400">
+                    {snapshot.torchLit
+                      ? "Đang thắp sáng"
+                      : snapshot.hasTorch
+                        ? "Bấm [F] bật Đuốc/Đèn!"
+                        : "Rất tối — lần theo tinh thể xanh"}
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2 shadow-sm backdrop-blur-md ${
+                  snapshot.isNight
+                    ? "border-sky-400/35 bg-zinc-950/75 text-sky-100"
+                    : "border-amber-300/35 bg-zinc-950/75 text-amber-100"
+                }`}
+              >
+                {snapshot.isNight ? (
+                  <MoonStars weight="fill" className="h-4 w-4 text-sky-300" />
+                ) : (
+                  <SunHorizon weight="fill" className="h-4 w-4 text-amber-300" />
+                )}
+                <div className="leading-tight">
+                  <div className="text-[11px] font-bold uppercase tracking-wider">
+                    {snapshot.isNight
+                      ? `Đêm ${snapshot.dayNumber}`
+                      : `Ngày ${snapshot.dayNumber}`}
+                  </div>
+                  <div className="font-mono text-[10px] tabular-nums text-zinc-400">
+                    {snapshot.isNight ? "Tới bình minh" : "Tới đêm"}:{" "}
+                    <span className="font-semibold text-zinc-200">
+                      {formatCountdown(snapshot.secondsToPhaseFlip)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-950/65 px-3 py-2 text-xs shadow-sm backdrop-blur-md">
               <Trophy weight="fill" className="h-3.5 w-3.5 text-amber-300" />
@@ -161,9 +182,24 @@ export default function HudOverlay({
               </div>
             )}
 
+            {snapshot.activeZone === "SURFACE" &&
+              snapshot.ancientCore === 0 &&
+              snapshot.beaconDepositedCores === 0 && (
+                <div
+                  title="Vào Hang Sâu Hầm Mỏ phía Đông-Bắc để đào Sắt/Than & hạ Khổng Lồ Đá lấy Lõi Cổ Đại"
+                  className="hidden items-center gap-1.5 rounded-xl border border-teal-400/35 bg-zinc-950/65 px-2.5 py-2 text-[11px] text-teal-200 backdrop-blur-md lg:flex"
+                >
+                  <Compass weight="duotone" className="h-3.5 w-3.5 text-teal-300" />
+                  <span>Cửa Hang</span>
+                  <span className="font-mono font-bold tabular-nums text-teal-100">
+                    {snapshot.caveDistance}m
+                  </span>
+                </div>
+              )}
+
             {snapshot.beaconStatus === "UNLIT" && (
               <div
-                title="Mục tiêu cuối: Nạp 3 Thỏi Sắt + 3 Tinh thể Băng vào Cột Tín Hiệu trên Đỉnh Tuyết phía Bắc"
+                title="Mục tiêu cuối: Nạp 3 Thỏi Sắt + 3 Tinh thể Băng + 1 Lõi Cổ Đại vào Cột Tín Hiệu trên Đỉnh Tuyết"
                 className="hidden items-center gap-1.5 rounded-xl border border-cyan-400/30 bg-zinc-950/65 px-2.5 py-2 text-[11px] text-cyan-200 backdrop-blur-md md:flex"
               >
                 <Broadcast weight="duotone" className="h-3.5 w-3.5 text-cyan-300" />
@@ -174,7 +210,8 @@ export default function HudOverlay({
                 <span className="text-zinc-500">·</span>
                 <span className="font-mono text-[10px] text-zinc-300">
                   Fe {snapshot.beaconDepositedIngots}/{snapshot.beaconRequiredIngots} · Băng{" "}
-                  {snapshot.beaconDepositedCrystals}/{snapshot.beaconRequiredCrystals}
+                  {snapshot.beaconDepositedCrystals}/{snapshot.beaconRequiredCrystals} · Lõi{" "}
+                  {snapshot.beaconDepositedCores}/{snapshot.beaconRequiredCores}
                 </span>
               </div>
             )}
@@ -244,8 +281,52 @@ export default function HudOverlay({
         </div>
       </div>
 
+      {/* CAVE BRUTE BOSS BAR (Shown inside Deep Mine Cave while Brute guards Ancient Core) */}
+      {snapshot.activeZone === "CAVE" && snapshot.caveBruteAlive && (
+        <div className="pointer-events-none fixed inset-x-0 top-16 z-30 flex justify-center px-4">
+          <div className="w-full max-w-md rounded-2xl border border-amber-400/40 bg-zinc-950/85 px-4 py-2.5 text-center shadow-2xl backdrop-blur-md">
+            <div className="flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider">
+              <span className="flex items-center gap-1.5 text-zinc-100">
+                <Skull weight="fill" className="h-4 w-4 text-cyan-300" />
+                Khổng Lồ Đá
+              </span>
+              <span
+                className={
+                  snapshot.caveBruteArmorBroken
+                    ? "text-amber-300"
+                    : "text-cyan-300"
+                }
+              >
+                {snapshot.caveBruteArmorBroken
+                  ? "VỠ GIÁP — TẤN CÔNG!"
+                  : "GIÁP ĐÁ · Parry [RMB] phá giáp"}
+              </span>
+            </div>
+            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-zinc-900">
+              <div
+                className={`h-full transition-all duration-150 ${
+                  snapshot.caveBruteArmorBroken
+                    ? "bg-gradient-to-r from-amber-500 to-yellow-300"
+                    : "bg-gradient-to-r from-cyan-500 to-sky-300"
+                }`}
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(
+                      100,
+                      (snapshot.caveBruteHp / Math.max(1, snapshot.caveBruteMaxHp)) *
+                        100
+                    )
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* SUMMIT BEACON 45s DEFENSE COUNTDOWN BANNER */}
-      {snapshot.beaconStatus === "DEFENDING" && (
+      {snapshot.beaconStatus === "DEFENDING" && snapshot.activeZone === "SURFACE" && (
         <div className="pointer-events-none fixed inset-x-0 top-16 z-30 flex justify-center px-4">
           <div className="w-full max-w-md rounded-2xl border border-cyan-300/50 bg-zinc-950/85 px-4 py-2.5 text-center shadow-2xl backdrop-blur-md">
             <div className="flex items-center justify-center gap-2 text-xs font-extrabold uppercase tracking-wider text-cyan-200">
@@ -271,7 +352,10 @@ export default function HudOverlay({
       {/* TRANSIENT ATMOSPHERIC TOAST */}
       <div
         className={`pointer-events-none fixed inset-x-0 z-30 flex justify-center px-4 ${
-          snapshot.beaconStatus === "DEFENDING" ? "top-32" : "top-16"
+          (snapshot.beaconStatus === "DEFENDING" && snapshot.activeZone === "SURFACE") ||
+          (snapshot.activeZone === "CAVE" && snapshot.caveBruteAlive)
+            ? "top-32"
+            : "top-16"
         }`}
       >
         <AnimatePresence>
@@ -617,6 +701,12 @@ export default function HudOverlay({
               {snapshot.ironOre}/{snapshot.ironIngot}
             </span>
           </div>
+          <div className="flex items-center gap-1" title="Than đá (Luyện Sắt ×2 / Nhiên liệu)">
+            <span className="font-mono text-[10px] font-bold text-zinc-400">Than</span>
+            <span className="font-mono font-bold tabular-nums text-zinc-100">
+              {snapshot.coal}
+            </span>
+          </div>
           <div className="flex items-center gap-1" title="Da thú">
             <span className="text-[10px] font-semibold text-orange-300">Da</span>
             <span className="font-mono font-bold tabular-nums text-zinc-100">
@@ -627,6 +717,17 @@ export default function HudOverlay({
             <Snowflake weight="duotone" className="h-3.5 w-3.5 text-cyan-300" />
             <span className="font-mono font-bold tabular-nums text-cyan-100">
               {snapshot.frostCrystal}
+            </span>
+          </div>
+          <div
+            className={`flex items-center gap-1 ${
+              snapshot.ancientCore > 0 ? "text-amber-200" : "text-zinc-500"
+            }`}
+            title="Lõi Cổ Đại (Rơi từ Khổng Lồ Đá trong Hang Sâu — dùng cho Cột Tín Hiệu)"
+          >
+            <Diamond weight="fill" className="h-3.5 w-3.5 text-amber-300" />
+            <span className="font-mono font-bold tabular-nums">
+              {snapshot.ancientCore}
             </span>
           </div>
         </div>

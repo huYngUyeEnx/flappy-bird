@@ -334,6 +334,30 @@ export function createDropMesh(
     cut.scale.set(1.3, 0.62, 0.92);
     cut.position.y = 0.12;
     g.add(cut);
+  } else if (kind === "COAL") {
+    const lump = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.19, 0),
+      rockMat
+    );
+    lump.scale.set(1.1, 0.82, 0.96);
+    lump.position.y = 0.15;
+    g.add(lump);
+  } else if (kind === "ANCIENT_CORE") {
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: new THREE.Color(0x22d3ee),
+      emissiveIntensity: 2.6,
+      roughness: 0.18,
+    });
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), coreMat);
+    orb.position.y = 0.34;
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.34, 0.035, 6, 16),
+      coreMat
+    );
+    ring.rotation.x = Math.PI / 3;
+    ring.position.y = 0.34;
+    g.add(orb, ring);
   } else if (kind === "FROST_CRYSTAL") {
     const shard = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.2, 0),
@@ -984,7 +1008,12 @@ export function syncPlayerRigGear(
 // 4. Nocturnal Forest Stalker Monster Rig (Telegraph WINDUP + STAGGERED Visuals)
 // ============================================================================
 
-export type MonsterVisualMode = "NONE" | "WINDUP" | "STAGGERED" | "HIT";
+export type MonsterVisualMode =
+  | "NONE"
+  | "WINDUP"
+  | "STAGGERED"
+  | "ARMOR_BROKEN"
+  | "HIT";
 
 export interface MonsterRig {
   root: THREE.Group;

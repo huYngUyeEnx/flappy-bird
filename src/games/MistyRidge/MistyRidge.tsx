@@ -33,6 +33,7 @@ export default function MistyRidge() {
     craftMenuOpen,
     settingsOpen,
     toastBanner,
+    zoneFading,
     startGame,
     restartGame,
     continueEndless,
@@ -57,6 +58,13 @@ export default function MistyRidge() {
     <div className="relative h-[100dvh] w-full overflow-hidden bg-[#0e131b] text-zinc-100 select-none">
       {/* Three.js Canvas Mount */}
       <div ref={containerRef} className="absolute inset-0 h-full w-full" />
+
+      {/* Smooth ~0.35s Black Fade Curtain for Zero-Overlap Surface <-> Cave Transition */}
+      <div
+        className={`pointer-events-none fixed inset-0 z-50 bg-black transition-opacity duration-[170ms] ${
+          zoneFading ? "opacity-100" : "opacity-0"
+        }`}
+      />
 
       {/* WebGL Unsupported Fallback */}
       {!webglSupported ? (

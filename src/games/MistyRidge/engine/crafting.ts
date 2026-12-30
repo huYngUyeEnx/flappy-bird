@@ -19,6 +19,14 @@ import type {
 // ============================================================================
 
 export function getNearbyStations(state: WorldState): NearbyStationsState {
+  if (state.activeZone === "CAVE") {
+    return {
+      nearLitCampfire: false,
+      nearWorkbench: false,
+      nearFurnace: false,
+      nearShelter: false,
+    };
+  }
   const p = state.player;
   let nearLitCampfire = false;
   let nearWorkbench = false;
@@ -79,6 +87,7 @@ export function hasEnoughResources(
   if ((costs.fiber ?? 0) > player.fiber) return false;
   if ((costs.ironOre ?? 0) > player.ironOre) return false;
   if ((costs.ironIngot ?? 0) > player.ironIngot) return false;
+  if ((costs.coal ?? 0) > player.coal) return false;
   if ((costs.hide ?? 0) > player.hide) return false;
   if ((costs.rawMeat ?? 0) > player.rawMeat) return false;
   if ((costs.berries ?? 0) > player.berries) return false;
@@ -94,6 +103,7 @@ export function consumeRecipeResources(
   if (costs.fiber) player.fiber -= costs.fiber;
   if (costs.ironOre) player.ironOre -= costs.ironOre;
   if (costs.ironIngot) player.ironIngot -= costs.ironIngot;
+  if (costs.coal) player.coal -= costs.coal;
   if (costs.hide) player.hide -= costs.hide;
   if (costs.rawMeat) player.rawMeat -= costs.rawMeat;
   if (costs.berries) player.berries -= costs.berries;
@@ -170,8 +180,11 @@ export function executeCraftCommand(
 
   const p = state.player;
 
-  // Blueprint placement recipes deduct resources only upon actual world placement!
+  // Blueprint placement recipes only work on the Surface (cave is an exploration dungeon!)
   if (recipe.isPlacement && recipe.placementKind) {
+    if (state.activeZone === "CAVE") {
+      return { crafted: false, enteredPlacement: false, events };
+    }
     state.placementMode = recipe.placementKind;
     state.blueprintYaw = Math.atan2(Math.sin(p.yaw), -Math.cos(p.yaw));
     if (
@@ -234,6 +247,9 @@ export function executeCraftCommand(
       break;
     case "IRON_INGOT":
       p.ironIngot += 1;
+      break;
+    case "IRON_INGOT_COAL":
+      p.ironIngot += 2;
       break;
     case "IRON_AXE":
       p.axeTier = "iron";

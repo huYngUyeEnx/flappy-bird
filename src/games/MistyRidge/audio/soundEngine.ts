@@ -14,6 +14,8 @@ export class MistySoundEngine {
   private muted: boolean;
   private volume: number;
   private crackleCooldown = 0;
+  private caveDripCooldown = 1.6;
+  private caveWindCooldown = 3.2;
 
   constructor(muted = false, volume = 0.75) {
     this.muted = muted;
@@ -430,6 +432,78 @@ export class MistySoundEngine {
     });
   }
 
+  /** Periodic subterranean water-drip plinks & gentle echo wind inside Deep Mine Cave */
+  public tickCaveAmbience(dt: number): void {
+    this.caveDripCooldown -= dt;
+    this.caveWindCooldown -= dt;
+    const ctx = this.ready();
+    if (!ctx) return;
+
+    if (this.caveDripCooldown <= 0) {
+      this.caveDripCooldown = 1.4 + Math.random() * 2.8;
+      const now = ctx.currentTime;
+      const baseFreq = 980 + Math.random() * 520;
+      const playDrip = (delay: number, gain: number) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(baseFreq, now + delay);
+        osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.48, now + delay + 0.065);
+        g.gain.setValueAtTime(0.0001, now + delay);
+        g.gain.linearRampToValueAtTime(gain * this.volume, now + delay + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + delay + 0.14);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + delay);
+        osc.stop(now + delay + 0.16);
+      };
+      // Primary droplet + soft cavern wall echo!
+      playDrip(0, 0.1);
+      playDrip(0.24, 0.042);
+    }
+
+    if (this.caveWindCooldown <= 0) {
+      this.caveWindCooldown = 4.5 + Math.random() * 4.5;
+      this.playNoise(
+        ctx,
+        ctx.currentTime,
+        1.65,
+        "bandpass",
+        240 + Math.random() * 110,
+        130,
+        2.6,
+        0.055
+      );
+    }
+  }
+
+  public armorBreak(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const freqs = [320, 640, 1280, 1860];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx < 2 ? "sawtooth" : "triangle";
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.52, now + 0.42);
+      g.gain.setValueAtTime((idx === 0 ? 0.28 : 0.14) * this.volume, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.48);
+    });
+    this.playNoise(ctx, now, 0.24, "bandpass", 1900, 320, 1.3, 0.34);
+  }
+
+  public zoneTransition(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    this.playNoise(ctx, ctx.currentTime, 0.32, "lowpass", 420, 120, 1.1, 0.18);
+  }
+
   public playEvents(events: SurvivalEvent[]): void {
     for (const ev of events) {
       switch (ev.type) {
@@ -494,6 +568,15 @@ export class MistySoundEngine {
           break;
         case "BEACON_IGNITE":
           this.beaconIgnite();
+          break;
+        case "ARMOR_BREAK":
+          this.armorBreak();
+          break;
+        case "CAVE_BRUTE_DEAD":
+          this.victoryFanfare();
+          break;
+        case "ZONE_TRANSITION_REQUEST":
+          this.zoneTransition();
           break;
         case "VICTORY":
           this.victoryFanfare();

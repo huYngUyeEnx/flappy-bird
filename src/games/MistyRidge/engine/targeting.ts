@@ -2,11 +2,18 @@ import {
   AXE_RANGE,
   BEACON_DEFENSE_DURATION,
   BEACON_INTERACT_RADIUS,
+  BEACON_REQUIRED_CORES,
   BEACON_REQUIRED_CRYSTALS,
   BEACON_REQUIRED_INGOTS,
   BERRIES_PER_BUSH,
   BERRY_REGROW_SECONDS,
+  CAMPFIRE_COAL_REFUEL_SECONDS,
   CAMPFIRE_REFUEL_SECONDS,
+  CAVE_ENTRANCE_X,
+  CAVE_ENTRANCE_Z,
+  CAVE_EXIT_X,
+  CAVE_EXIT_Z,
+  CAVE_INTERACT_RADIUS,
   FIBER_PER_NODE,
   FIBER_REGROW_SECONDS,
   FROST_CRYSTAL_REGROW_SECONDS,
@@ -29,6 +36,8 @@ import type {
   WorldState,
 } from "../types";
 import type { CameraPose } from "./cameraMath";
+import { getCaveFloorHeight } from "./caveGen";
+import { getGroundHeight } from "./worldGen";
 
 const DROP_LABELS: Readonly<Record<DropKind, string>> = {
   WOOD: "Gỗ",
@@ -36,9 +45,11 @@ const DROP_LABELS: Readonly<Record<DropKind, string>> = {
   BERRY: "Quả mọng",
   FIBER: "Sợi cỏ",
   IRON_ORE: "Quặng Sắt",
+  COAL: "Than đá",
   HIDE: "Da thú",
   RAW_MEAT: "Thịt sống",
   FROST_CRYSTAL: "Tinh thể Băng",
+  ANCIENT_CORE: "Lõi Cổ Đại",
 };
 
 // ============================================================================
@@ -83,6 +94,7 @@ function isShelterSafeToSleep(state: WorldState): boolean {
   const p = state.player;
   for (let i = 0; i < state.monsters.length; i++) {
     const m = state.monsters[i];
+    if (m.zone !== "SURFACE") continue;
     if (Math.hypot(m.x - p.x, m.z - p.z) < 16) {
       return false;
     }
@@ -114,7 +126,189 @@ export function resolveCrosshairPrompt(
   const activeReach =
     p.activeSlot === 3 && p.spearTier !== "none" ? SPEAR_RANGE : AXE_RANGE;
 
-  // 0. Summit Beacon on Snow Peak (Victory Objective!)
+  // =========================================================================
+  // DEEP MINE CAVE TARGETING (strictly zero overlap with Surface entities!)
+  // =========================================================================
+  if (state.activeZone === "CAVE") {
+    const exitY = getCaveFloorHeight(CAVE_EXIT_X, CAVE_EXIT_Z);
+    const exitHit = targetAimCheck(
+      pose,
+      p,
+      CAVE_EXIT_X,
+      exitY + 1.8,
+      CAVE_EXIT_Z,
+      CAVE_INTERACT_RADIUS,
+      2.2
+    );
+    if (exitHit) {
+      return {
+        kind: "CAVE_EXIT",
+        label: "Rời Hang Sâu trở ra sườn núi",
+        keyHint: "E",
+        targetId: "cave_exit",
+      };
+    }
+
+    // Loose drops inside Cave (Ancient Core, Iron Ore, Coal)
+    let bestCaveDrop: {
+      id: string;
+      kind: DropKind;
+      amount: number;
+      perpDist: number;
+    } | null = null;
+    for (let i = 0; i < state.drops.length; i++) {
+      const d = state.drops[i];
+      if (d.zone !== "CAVE") continue;
+      const hit = targetAimCheck(
+        pose,
+        p,
+        d.x,
+        d.y + 0.25,
+        d.z,
+        INTERACT_RANGE,
+        0.72
+      );
+      if (hit && (!bestCaveDrop || hit.perpDist < bestCaveDrop.perpDist)) {
+        bestCaveDrop = {
+          id: d.id,
+          kind: d.kind,
+          amount: d.amount,
+          perpDist: hit.perpDist,
+        };
+      }
+    }
+    if (bestCaveDrop) {
+      return {
+        kind: "DROP",
+        label: `Nhặt +${bestCaveDrop.amount} ${DROP_LABELS[bestCaveDrop.kind]}`,
+        keyHint: "E",
+        targetId: bestCaveDrop.id,
+      };
+    }
+
+    // Cave Brute Boss in melee range
+    for (let i = 0; i < state.monsters.length; i++) {
+      const m = state.monsters[i];
+      if (m.zone !== "CAVE") continue;
+      const hit = targetAimCheck(
+        pose,
+        p,
+        m.x,
+        m.y + 1.55,
+        m.z,
+        activeReach + 1.45,
+        1.45
+      );
+      if (hit) {
+        const broken = m.armorBrokenTimer > 0;
+        const statusTag =
+          m.attackPhase === "WINDUP"
+            ? " · ĐẬP ĐẤT — PARRY CHUỘT PHẢI!"
+            : broken
+              ? ` · VỠ GIÁP (${Math.ceil(m.armorBrokenTimer)}s)!`
+              : " · GIÁP ĐÁ (Parry phá giáp)";
+        return {
+          kind: "MONSTER",
+          label: `Khổng Lồ Đá (${Math.ceil(m.hp)}/${m.maxHp} HP)${statusTag}`,
+          keyHint:
+            m.attackPhase === "WINDUP"
+              ? "Chuột phải Parry phá giáp!"
+              : "Chuột trái đánh · Chuột phải canh Parry",
+          targetId: m.id,
+        };
+      }
+    }
+
+    // Cave Iron Ore Veins
+    let bestCaveIron: { id: string; hp: number; maxHp: number; perpDist: number } | null = null;
+    for (let i = 0; i < state.caveIronVeins.length; i++) {
+      const v = state.caveIronVeins[i];
+      if (v.depleted) continue;
+      const hit = targetAimCheck(
+        pose,
+        p,
+        v.x,
+        v.y + 0.52,
+        v.z,
+        activeReach + 0.45,
+        0.85 * v.scale
+      );
+      if (hit && (!bestCaveIron || hit.perpDist < bestCaveIron.perpDist)) {
+        bestCaveIron = { id: v.id, hp: v.hp, maxHp: v.maxHp, perpDist: hit.perpDist };
+      }
+    }
+    if (bestCaveIron) {
+      const usingPick = p.activeSlot === 2 && p.pickaxeTier !== "none";
+      return {
+        kind: "IRON_VEIN",
+        label: usingPick
+          ? `Đào Vỉa Quặng Sắt Hầm Mỏ (${bestCaveIron.hp}/${bestCaveIron.maxHp})`
+          : p.pickaxeTier !== "none"
+            ? "Vỉa Quặng Sắt — Bấm [2] cầm Cuốc để đào"
+            : "Vỉa Quặng Sắt — Cần Cuốc đá (chế tạo trên mặt đất)",
+        keyHint: usingPick ? "Chuột trái đào" : "",
+        targetId: bestCaveIron.id,
+      };
+    }
+
+    // Cave Coal Veins
+    let bestCaveCoal: { id: string; hp: number; maxHp: number; perpDist: number } | null = null;
+    for (let i = 0; i < state.caveCoalVeins.length; i++) {
+      const cv = state.caveCoalVeins[i];
+      if (cv.depleted) continue;
+      const hit = targetAimCheck(
+        pose,
+        p,
+        cv.x,
+        cv.y + 0.5,
+        cv.z,
+        activeReach + 0.45,
+        0.85 * cv.scale
+      );
+      if (hit && (!bestCaveCoal || hit.perpDist < bestCaveCoal.perpDist)) {
+        bestCaveCoal = { id: cv.id, hp: cv.hp, maxHp: cv.maxHp, perpDist: hit.perpDist };
+      }
+    }
+    if (bestCaveCoal) {
+      const usingPick = p.activeSlot === 2 && p.pickaxeTier !== "none";
+      return {
+        kind: "COAL_VEIN",
+        label: usingPick
+          ? `Đào Vỉa Than Đá (${bestCaveCoal.hp}/${bestCaveCoal.maxHp})`
+          : p.pickaxeTier !== "none"
+            ? "Vỉa Than Đá — Bấm [2] cầm Cuốc để đào"
+            : "Vỉa Than Đá — Cần Cuốc đá để khai thác",
+        keyHint: usingPick ? "Chuột trái đào" : "",
+        targetId: bestCaveCoal.id,
+      };
+    }
+
+    return null;
+  }
+
+  // 0a. Surface Cave Entrance Portal (on eastern mountain flank!)
+  const caveMouthY = getGroundHeight(CAVE_ENTRANCE_X, CAVE_ENTRANCE_Z);
+  const caveMouthHit = targetAimCheck(
+    pose,
+    p,
+    CAVE_ENTRANCE_X,
+    caveMouthY + 1.8,
+    CAVE_ENTRANCE_Z,
+    CAVE_INTERACT_RADIUS,
+    2.25
+  );
+  if (caveMouthHit) {
+    return {
+      kind: "CAVE_ENTRANCE",
+      label: p.hasTorch
+        ? "Bước vào Hang Sâu Hầm Mỏ (Sắt, Than & Lõi Cổ Đại)"
+        : "Hang Sâu Hầm Mỏ — Cực tối! Nên chế Đuốc/Lồng đèn trước",
+      keyHint: "E",
+      targetId: "cave_entrance",
+    };
+  }
+
+  // 0b. Summit Beacon on Snow Peak (Requires 3 Ingots + 3 Frost Crystals + 1 Ancient Core!)
   const bcn = state.beacon;
   const beaconHit = targetAimCheck(
     pose,
@@ -147,23 +341,29 @@ export function resolveCrosshairPrompt(
       0,
       BEACON_REQUIRED_CRYSTALS - bcn.depositedCrystals
     );
+    const needCores = Math.max(0, BEACON_REQUIRED_CORES - bcn.depositedCores);
     const canDeposit =
       (needIngots > 0 && p.ironIngot > 0) ||
-      (needCrystals > 0 && p.frostCrystal > 0);
+      (needCrystals > 0 && p.frostCrystal > 0) ||
+      (needCores > 0 && p.ancientCore > 0);
     const willIgnite =
       bcn.depositedIngots + Math.min(needIngots, p.ironIngot) >=
         BEACON_REQUIRED_INGOTS &&
       bcn.depositedCrystals + Math.min(needCrystals, p.frostCrystal) >=
-        BEACON_REQUIRED_CRYSTALS;
+        BEACON_REQUIRED_CRYSTALS &&
+      bcn.depositedCores + Math.min(needCores, p.ancientCore) >=
+        BEACON_REQUIRED_CORES;
 
     return {
       kind: "BEACON",
       label: willIgnite
-        ? `Cột Tín Hiệu · Nạp đủ nguyên liệu & Thắp sáng (Thủ ${BEACON_DEFENSE_DURATION}s)`
-        : `Cột Tín Hiệu · Thỏi Sắt ${bcn.depositedIngots}/${BEACON_REQUIRED_INGOTS} · Tinh thể Băng ${bcn.depositedCrystals}/${BEACON_REQUIRED_CRYSTALS}`,
+        ? `Cột Tín Hiệu · Nạp đủ & Thắp sáng (Thủ ${BEACON_DEFENSE_DURATION}s)`
+        : `Cột Tín Hiệu · Sắt ${bcn.depositedIngots}/${BEACON_REQUIRED_INGOTS} · Băng ${bcn.depositedCrystals}/${BEACON_REQUIRED_CRYSTALS} · Lõi Cổ Đại ${bcn.depositedCores}/${BEACON_REQUIRED_CORES}`,
       keyHint: canDeposit
         ? "E"
-        : "Cần nung Thỏi Sắt & thu Tinh thể Băng trên đỉnh tuyết",
+        : needCores > 0
+          ? "Hạ Khổng Lồ Đá trong Hang Sâu để lấy Lõi Cổ Đại!"
+          : "Cần nung Thỏi Sắt & thu Tinh thể Băng trên đỉnh tuyết",
       targetId: "summit_beacon",
     };
   }
@@ -240,7 +440,7 @@ export function resolveCrosshairPrompt(
     };
   }
 
-  // 3. Loose resource drops on ground
+  // 3. Loose resource drops on ground (Surface only)
   let bestDrop: {
     id: string;
     kind: DropKind;
@@ -249,6 +449,7 @@ export function resolveCrosshairPrompt(
   } | null = null;
   for (let i = 0; i < state.drops.length; i++) {
     const d = state.drops[i];
+    if (d.zone !== "SURFACE") continue;
     const hit = targetAimCheck(
       pose,
       p,
@@ -396,6 +597,7 @@ export function resolveCrosshairPrompt(
   } | null = null;
   for (let i = 0; i < state.monsters.length; i++) {
     const m = state.monsters[i];
+    if (m.zone !== "SURFACE") continue;
     const hit = targetAimCheck(
       pose,
       p,
@@ -477,6 +679,38 @@ export function resolveCrosshairPrompt(
     };
   }
 
+  // 8b. Surface Coal Vein
+  let bestCoal: { id: string; hp: number; maxHp: number; perpDist: number } | null = null;
+  for (let i = 0; i < state.coalVeins.length; i++) {
+    const cv = state.coalVeins[i];
+    if (cv.depleted) continue;
+    const hit = targetAimCheck(
+      pose,
+      p,
+      cv.x,
+      cv.y + 0.5,
+      cv.z,
+      activeReach + 0.35,
+      0.82 * cv.scale
+    );
+    if (hit && (!bestCoal || hit.perpDist < bestCoal.perpDist)) {
+      bestCoal = { id: cv.id, hp: cv.hp, maxHp: cv.maxHp, perpDist: hit.perpDist };
+    }
+  }
+  if (bestCoal) {
+    const usingPick = p.activeSlot === 2 && p.pickaxeTier !== "none";
+    return {
+      kind: "COAL_VEIN",
+      label: usingPick
+        ? `Đào Vỉa Than Đá (${bestCoal.hp}/${bestCoal.maxHp})`
+        : p.pickaxeTier !== "none"
+          ? "Vỉa Than Đá — Bấm phím [2] cầm Cuốc để đào"
+          : "Vỉa Than Đá — Chế tạo Cuốc đá ở Bàn chế tạo",
+      keyHint: usingPick ? "Chuột trái đào" : "",
+      targetId: bestCoal.id,
+    };
+  }
+
   // 9. Live Tree (clamped vertically along actual trunk height & radius)
   let bestTree: {
     id: string;
@@ -545,33 +779,46 @@ export function resolveInteractAction(
   }
 
   const prompt = state.crosshairPrompt;
-  if (prompt.kind === "BEACON" && state.beacon.status === "UNLIT") {
+  if (prompt.kind === "CAVE_ENTRANCE") {
+    p.interactCooldown = 0.6;
+    events.push({ type: "ZONE_TRANSITION_REQUEST", targetZone: "CAVE" });
+  } else if (prompt.kind === "CAVE_EXIT") {
+    p.interactCooldown = 0.6;
+    events.push({ type: "ZONE_TRANSITION_REQUEST", targetZone: "SURFACE" });
+  } else if (prompt.kind === "BEACON" && state.beacon.status === "UNLIT") {
     const bcn = state.beacon;
     const needIngots = Math.max(0, BEACON_REQUIRED_INGOTS - bcn.depositedIngots);
     const needCrystals = Math.max(
       0,
       BEACON_REQUIRED_CRYSTALS - bcn.depositedCrystals
     );
+    const needCores = Math.max(0, BEACON_REQUIRED_CORES - bcn.depositedCores);
     const ingotsAdded = Math.min(needIngots, p.ironIngot);
     const crystalsAdded = Math.min(needCrystals, p.frostCrystal);
+    const coresAdded = Math.min(needCores, p.ancientCore);
 
-    if (ingotsAdded > 0 || crystalsAdded > 0) {
+    if (ingotsAdded > 0 || crystalsAdded > 0 || coresAdded > 0) {
       p.ironIngot -= ingotsAdded;
       p.frostCrystal -= crystalsAdded;
+      p.ancientCore -= coresAdded;
       bcn.depositedIngots += ingotsAdded;
       bcn.depositedCrystals += crystalsAdded;
+      bcn.depositedCores += coresAdded;
       p.interactCooldown = 0.25;
       events.push({
         type: "BEACON_DEPOSIT",
         ingotsAdded,
         crystalsAdded,
+        coresAdded,
         depositedIngots: bcn.depositedIngots,
         depositedCrystals: bcn.depositedCrystals,
+        depositedCores: bcn.depositedCores,
       });
 
       if (
         bcn.depositedIngots >= BEACON_REQUIRED_INGOTS &&
-        bcn.depositedCrystals >= BEACON_REQUIRED_CRYSTALS
+        bcn.depositedCrystals >= BEACON_REQUIRED_CRYSTALS &&
+        bcn.depositedCores >= BEACON_REQUIRED_CORES
       ) {
         bcn.status = "DEFENDING";
         bcn.defenseTimer = bcn.defenseDuration;
@@ -593,11 +840,23 @@ export function resolveInteractAction(
       p.interactCooldown = INTERACT_COOLDOWN;
       events.push({ type: "PICKUP", kind: "FROST_CRYSTAL", amount: 1 });
     }
-  } else if (prompt.kind === "CAMPFIRE" && prompt.targetId && p.wood >= 1) {
+  } else if (
+    prompt.kind === "CAMPFIRE" &&
+    prompt.targetId &&
+    (p.wood >= 1 || p.coal >= 1)
+  ) {
     const fire = state.structures.find((s) => s.id === prompt.targetId);
     if (fire && fire.kind === "CAMPFIRE" && fire.fuel < fire.maxFuel - 0.5) {
-      p.wood -= 1;
-      fire.fuel = Math.min(fire.maxFuel, fire.fuel + CAMPFIRE_REFUEL_SECONDS);
+      if (p.wood >= 1) {
+        p.wood -= 1;
+        fire.fuel = Math.min(fire.maxFuel, fire.fuel + CAMPFIRE_REFUEL_SECONDS);
+      } else {
+        p.coal -= 1;
+        fire.fuel = Math.min(
+          fire.maxFuel,
+          fire.fuel + CAMPFIRE_COAL_REFUEL_SECONDS
+        );
+      }
       p.interactCooldown = INTERACT_COOLDOWN;
       events.push({ type: "REFUEL", structureId: fire.id });
     }
@@ -662,9 +921,11 @@ export function resolveInteractAction(
       else if (drop.kind === "BERRY") p.berries += drop.amount;
       else if (drop.kind === "FIBER") p.fiber += drop.amount;
       else if (drop.kind === "IRON_ORE") p.ironOre += drop.amount;
+      else if (drop.kind === "COAL") p.coal += drop.amount;
       else if (drop.kind === "HIDE") p.hide += drop.amount;
       else if (drop.kind === "RAW_MEAT") p.rawMeat += drop.amount;
       else if (drop.kind === "FROST_CRYSTAL") p.frostCrystal += drop.amount;
+      else if (drop.kind === "ANCIENT_CORE") p.ancientCore += drop.amount;
       p.interactCooldown = INTERACT_COOLDOWN;
       events.push({ type: "PICKUP", kind: drop.kind, amount: drop.amount });
       state.drops.splice(dIdx, 1);

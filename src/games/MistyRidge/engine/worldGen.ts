@@ -1,10 +1,15 @@
 import {
+  CAVE_ENTRANCE_CLEARING_RADIUS,
+  CAVE_ENTRANCE_X,
+  CAVE_ENTRANCE_Z,
   CLEARING_RADIUS,
+  COAL_VEIN_MAX_HP,
   INITIAL_BERRY_BUSH_COUNT,
   INITIAL_FIBER_COUNT,
   INITIAL_FROST_CRYSTAL_COUNT,
   INITIAL_IRON_VEIN_COUNT,
   INITIAL_ROCK_COUNT,
+  INITIAL_SURFACE_COAL_COUNT,
   INITIAL_TREE_COUNT,
   IRON_VEIN_MAX_HP,
   SNOW_LINE_Y,
@@ -18,6 +23,7 @@ import {
 } from "../constants";
 import type {
   BerryBushNode,
+  CoalVeinNode,
   FiberNode,
   FrostCrystalNode,
   IronVeinNode,
@@ -99,6 +105,7 @@ export interface GeneratedWorldNodes {
   berryBushes: BerryBushNode[];
   fibers: FiberNode[];
   ironVeins: IronVeinNode[];
+  coalVeins: CoalVeinNode[];
   frostCrystals: FrostCrystalNode[];
 }
 
@@ -109,6 +116,7 @@ export function generateWorldNodes(seed: number): GeneratedWorldNodes {
   const berryBushes: BerryBushNode[] = [];
   const fibers: FiberNode[] = [];
   const ironVeins: IronVeinNode[] = [];
+  const coalVeins: CoalVeinNode[] = [];
   const frostCrystals: FrostCrystalNode[] = [];
 
   const isFarEnoughFromTrees = (
@@ -249,8 +257,14 @@ export function generateWorldNodes(seed: number): GeneratedWorldNodes {
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
 
-      // Keep Summit Beacon clearing open on the Snow Peak!
+      // Keep Summit Beacon clearing & Deep Mine Cave Entrance clearing open!
       if (Math.hypot(x - SUMMIT_X, z - SUMMIT_Z) < SUMMIT_CLEARING_RADIUS) {
+        continue;
+      }
+      if (
+        Math.hypot(x - CAVE_ENTRANCE_X, z - CAVE_ENTRANCE_Z) <
+        CAVE_ENTRANCE_CLEARING_RADIUS
+      ) {
         continue;
       }
 
@@ -467,5 +481,35 @@ export function generateWorldNodes(seed: number): GeneratedWorldNodes {
     });
   }
 
-  return { trees, rocks, berryBushes, fibers, ironVeins, frostCrystals };
+  // Surface Coal Veins (rocky mountain slopes & near cave entrance)
+  let coalAttempts = 0;
+  while (coalVeins.length < INITIAL_SURFACE_COAL_COUNT && coalAttempts < 700) {
+    coalAttempts++;
+    const angle = rng() * Math.PI * 2;
+    const radius = 18 + Math.sqrt(rng()) * (WORLD_RADIUS - 24);
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    if (
+      Math.hypot(x - CAVE_ENTRANCE_X, z - CAVE_ENTRANCE_Z) < 5.5 ||
+      Math.hypot(x - SUMMIT_X, z - SUMMIT_Z) < SUMMIT_CLEARING_RADIUS
+    ) {
+      continue;
+    }
+    if (!isFarFromTreeTrunksForProp(x, z, 2.0)) continue;
+
+    coalVeins.push({
+      id: `coal-${String(coalVeins.length).padStart(3, "0")}`,
+      x,
+      y: getGroundHeight(x, z),
+      z,
+      scale: 0.88 + rng() * 0.34,
+      yaw: rng() * Math.PI * 2,
+      hp: COAL_VEIN_MAX_HP,
+      maxHp: COAL_VEIN_MAX_HP,
+      depleted: false,
+      regrowTimer: 0,
+    });
+  }
+
+  return { trees, rocks, berryBushes, fibers, ironVeins, coalVeins, frostCrystals };
 }

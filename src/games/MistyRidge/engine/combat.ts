@@ -5,6 +5,11 @@ import {
   BLOCK_REDUCTION_IRON_SHIELD,
   BLOCK_REDUCTION_WEAPON,
   BLOCK_REDUCTION_WOOD_SHIELD,
+  CAVE_BRUTE_ARMOR_BREAK_DURATION,
+  CAVE_BRUTE_ARMOR_DMG_MULT,
+  CAVE_BRUTE_STAGGER_DURATION,
+  COAL_PER_VEIN,
+  COAL_VEIN_REGROW_SECONDS,
   HEAVY_CHARGE_THRESHOLD,
   HEAVY_DAMAGE_MULT,
   HEAVY_SWING_DURATION,
@@ -32,15 +37,16 @@ import {
   WORLD_RADIUS,
 } from "../constants";
 import type {
+  DropKind,
   MonsterEntity,
   PlayerState,
   SurvivalEvent,
   WorldState,
 } from "../types";
 import type { CameraPose } from "./cameraMath";
-import { allocEntityId, nextStateRand } from "./physics";
+import { constrainEntityToCave } from "./caveGen";
+import { allocEntityId, getActiveFloorHeight, nextStateRand } from "./physics";
 import { targetAimCheck } from "./targeting";
-import { getGroundHeight } from "./worldGen";
 
 // ============================================================================
 // Active Weapon Stats & Block/Parry Parameters
@@ -246,14 +252,28 @@ export function resolveMonsterStrikeOnPlayer(
       p.parryFlashTimer = 0.28;
       state.hitstopTimer = PARRY_HITSTOP_SECONDS;
 
-      monster.staggerTimer = PARRY_STAGGER_DURATION;
+      monster.staggerTimer =
+        monster.kind === "CAVE_BRUTE"
+          ? CAVE_BRUTE_STAGGER_DURATION
+          : PARRY_STAGGER_DURATION;
       monster.aiState = "STAGGERED";
       monster.attackPhase = "IDLE";
       monster.attackPhaseTimer = 0;
       monster.attackStrikeDealt = false;
       monster.hitFlashTimer = 0.28;
-      monster.vx = (toMobX / dist) * 5.8;
-      monster.vz = (toMobZ / dist) * 5.8;
+      monster.vx = (toMobX / dist) * (monster.kind === "CAVE_BRUTE" ? 3.4 : 5.8);
+      monster.vz = (toMobZ / dist) * (monster.kind === "CAVE_BRUTE" ? 3.4 : 5.8);
+
+      if (monster.kind === "CAVE_BRUTE" && monster.armored) {
+        monster.armorBrokenTimer = CAVE_BRUTE_ARMOR_BREAK_DURATION;
+        events.push({
+          type: "ARMOR_BREAK",
+          monsterId: monster.id,
+          x: monster.x,
+          y: monster.y + 1.5,
+          z: monster.z,
+        });
+      }
 
       events.push({
         type: "PARRY",
@@ -305,6 +325,44 @@ export function resolveMonsterStrikeOnPlayer(
 // ============================================================================
 
 function spawnMonsterLootDrops(state: WorldState, m: MonsterEntity): void {
+  const maxR = WORLD_RADIUS - 2.2;
+
+  const pushDrop = (kind: DropKind, amount: number, angleOffset: number) => {
+    let dx = m.x + Math.cos(angleOffset) * 0.65;
+    let dz = m.z + Math.sin(angleOffset) * 0.65;
+    if (m.zone === "CAVE") {
+      [dx, dz] = constrainEntityToCave(dx, dz, 0.5, state.cavePillars);
+    } else {
+      const d = Math.hypot(dx, dz);
+      if (d > maxR) {
+        dx = (dx / d) * maxR;
+        dz = (dz / d) * maxR;
+      }
+    }
+    state.drops.push({
+      id: allocEntityId(state, "drop"),
+      zone: m.zone,
+      kind,
+      amount,
+      x: dx,
+      y: getActiveFloorHeight(m.zone, dx, dz) + 0.55,
+      z: dz,
+      vx: Math.cos(angleOffset) * (1.2 + nextStateRand(state) * 0.9),
+      vy: 2.3 + nextStateRand(state) * 0.9,
+      vz: Math.sin(angleOffset) * (1.2 + nextStateRand(state) * 0.9),
+      age: 0,
+    });
+  };
+
+  const baseAngle = nextStateRand(state) * Math.PI * 2;
+  if (m.kind === "CAVE_BRUTE") {
+    // Guaranteed Ancient Core + rich subterranean Iron Ore & Coal bounty!
+    pushDrop("ANCIENT_CORE", 1, baseAngle);
+    pushDrop("IRON_ORE", 3, baseAngle + Math.PI * 0.66);
+    pushDrop("COAL", 2, baseAngle + Math.PI * 1.33);
+    return;
+  }
+
   const isFrostWolf = m.kind === "FROST_WOLF";
   const hideCount = isFrostWolf
     ? 2 + (nextStateRand(state) < 0.5 ? 1 : 0)
@@ -315,35 +373,7 @@ function spawnMonsterLootDrops(state: WorldState, m: MonsterEntity): void {
   const crystalCount = isFrostWolf
     ? 1 + (nextStateRand(state) < 0.45 ? 1 : 0)
     : 0;
-  const maxR = WORLD_RADIUS - 2.2;
 
-  const pushDrop = (
-    kind: "HIDE" | "RAW_MEAT" | "FROST_CRYSTAL",
-    amount: number,
-    angleOffset: number
-  ) => {
-    let dx = m.x + Math.cos(angleOffset) * 0.55;
-    let dz = m.z + Math.sin(angleOffset) * 0.55;
-    const d = Math.hypot(dx, dz);
-    if (d > maxR) {
-      dx = (dx / d) * maxR;
-      dz = (dz / d) * maxR;
-    }
-    state.drops.push({
-      id: allocEntityId(state, "drop"),
-      kind,
-      amount,
-      x: dx,
-      y: getGroundHeight(dx, dz) + 0.55,
-      z: dz,
-      vx: Math.cos(angleOffset) * (1.2 + nextStateRand(state) * 0.9),
-      vy: 2.3 + nextStateRand(state) * 0.9,
-      vz: Math.sin(angleOffset) * (1.2 + nextStateRand(state) * 0.9),
-      age: 0,
-    });
-  };
-
-  const baseAngle = nextStateRand(state) * Math.PI * 2;
   pushDrop("HIDE", hideCount, baseAngle);
   pushDrop("RAW_MEAT", meatCount, baseAngle + Math.PI * 0.72);
   if (crystalCount > 0) {
@@ -361,19 +391,21 @@ export function resolvePlayerMeleeStrike(
   const isHeavy = p.swingIsHeavy;
   const profile = getWeaponCombatProfile(p, weapon);
 
-  // 1. Prioritize striking a Monster inside weapon reach
+  // 1. Prioritize striking a Monster inside weapon reach (strictly in activeZone!)
   let hitMonsterIdx = -1;
   let bestMonsterPerp = Number.POSITIVE_INFINITY;
   for (let i = 0; i < state.monsters.length; i++) {
     const m = state.monsters[i];
+    if (m.zone !== state.activeZone) continue;
+    const isBrute = m.kind === "CAVE_BRUTE";
     const align = targetAimCheck(
       pose,
       p,
       m.x,
-      m.y + 1.05,
+      m.y + (isBrute ? 1.55 : 1.05),
       m.z,
-      profile.range + 0.55,
-      0.95
+      profile.range + (isBrute ? 1.15 : 0.55),
+      isBrute ? 1.45 : 0.95
     );
     if (align && align.perpDist < bestMonsterPerp) {
       bestMonsterPerp = align.perpDist;
@@ -387,22 +419,30 @@ export function resolvePlayerMeleeStrike(
     if (riposte) {
       p.parryBonusTimer = 0;
     }
+    const armorMult =
+      m.armored && m.armorBrokenTimer <= 0
+        ? isHeavy
+          ? 0.65
+          : CAVE_BRUTE_ARMOR_DMG_MULT
+        : 1.0;
     const mult =
       (isHeavy ? HEAVY_DAMAGE_MULT : 1.0) *
-      (riposte ? PARRY_RIPOSTE_MULT : 1.0);
-    const dmg = Math.round(profile.monsterDamage * mult);
+      (riposte ? PARRY_RIPOSTE_MULT : 1.0) *
+      armorMult;
+    const dmg = Math.max(1, Math.round(profile.monsterDamage * mult));
 
     m.hp -= dmg;
     m.hitFlashTimer = isHeavy || riposte ? 0.22 : 0.15;
 
-    const kbMult = isHeavy ? 1.55 : riposte ? 1.35 : 1.0;
+    const kbResist = m.kind === "CAVE_BRUTE" ? 0.35 : 1.0;
+    const kbMult = (isHeavy ? 1.55 : riposte ? 1.35 : 1.0) * kbResist;
     const kbX = Math.sin(p.yaw);
     const kbZ = -Math.cos(p.yaw);
     m.vx = kbX * profile.knockback * kbMult;
     m.vz = kbZ * profile.knockback * kbMult;
 
-    if (isHeavy && m.attackPhase === "WINDUP") {
-      // Heavy strike can interrupt monster windup briefly
+    if (isHeavy && m.attackPhase === "WINDUP" && m.kind !== "CAVE_BRUTE") {
+      // Heavy strike can interrupt regular monster windup; Cave Brute requires Timed Parry!
       m.staggerTimer = Math.max(m.staggerTimer, 0.55);
       m.aiState = "STAGGERED";
       m.attackPhase = "IDLE";
@@ -411,6 +451,15 @@ export function resolvePlayerMeleeStrike(
     if (m.hp <= 0) {
       state.monstersSlain += 1;
       spawnMonsterLootDrops(state, m);
+      if (m.kind === "CAVE_BRUTE") {
+        state.caveBruteRespawnDay = state.dayNumber + 2;
+        events.push({
+          type: "CAVE_BRUTE_DEAD",
+          x: m.x,
+          y: m.y + 1.4,
+          z: m.z,
+        });
+      }
       events.push({
         type: "MONSTER_DEAD",
         monsterId: m.id,
@@ -433,11 +482,13 @@ export function resolvePlayerMeleeStrike(
     return;
   }
 
-  // 2. Check Iron Ore Vein along crosshair ray (Pickaxe mines efficiently; Axe bounces off)
+  // 2. Check Iron Ore Vein along crosshair ray (activeZone veins!)
+  const activeIronVeins =
+    state.activeZone === "CAVE" ? state.caveIronVeins : state.ironVeins;
   let hitVeinIdx = -1;
   let bestVeinPerp = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < state.ironVeins.length; i++) {
-    const v = state.ironVeins[i];
+  for (let i = 0; i < activeIronVeins.length; i++) {
+    const v = activeIronVeins[i];
     if (v.depleted) continue;
     const align = targetAimCheck(
       pose,
@@ -455,7 +506,7 @@ export function resolvePlayerMeleeStrike(
   }
 
   if (hitVeinIdx !== -1) {
-    const vein = state.ironVeins[hitVeinIdx];
+    const vein = activeIronVeins[hitVeinIdx];
     const effective = profile.orePower > 0;
     events.push({
       type: "MINE",
@@ -472,14 +523,18 @@ export function resolvePlayerMeleeStrike(
         vein.regrowTimer = IRON_VEIN_REGROW_SECONDS;
         for (let k = 0; k < IRON_ORE_PER_VEIN; k++) {
           const ang = nextStateRand(state) * Math.PI * 2;
-          const dx = vein.x + Math.cos(ang) * (0.4 + nextStateRand(state) * 0.45);
-          const dz = vein.z + Math.sin(ang) * (0.4 + nextStateRand(state) * 0.45);
+          let dx = vein.x + Math.cos(ang) * (0.4 + nextStateRand(state) * 0.45);
+          let dz = vein.z + Math.sin(ang) * (0.4 + nextStateRand(state) * 0.45);
+          if (state.activeZone === "CAVE") {
+            [dx, dz] = constrainEntityToCave(dx, dz, 0.4, state.cavePillars);
+          }
           state.drops.push({
             id: allocEntityId(state, "drop"),
+            zone: state.activeZone,
             kind: "IRON_ORE",
             amount: 1,
             x: dx,
-            y: getGroundHeight(dx, dz) + 0.55,
+            y: getActiveFloorHeight(state.activeZone, dx, dz) + 0.55,
             z: dz,
             vx: Math.cos(ang) * 1.4,
             vy: 2.4 + nextStateRand(state) * 0.9,
@@ -491,6 +546,74 @@ export function resolvePlayerMeleeStrike(
     }
     return;
   }
+
+  // 2b. Check Coal Vein along crosshair ray (Surface or Deep Mine Cave)
+  const activeCoalVeins =
+    state.activeZone === "CAVE" ? state.caveCoalVeins : state.coalVeins;
+  let hitCoalIdx = -1;
+  let bestCoalPerp = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < activeCoalVeins.length; i++) {
+    const cv = activeCoalVeins[i];
+    if (cv.depleted) continue;
+    const align = targetAimCheck(
+      pose,
+      p,
+      cv.x,
+      cv.y + 0.5,
+      cv.z,
+      profile.range + 0.35,
+      0.85 * cv.scale
+    );
+    if (align && align.perpDist < bestCoalPerp) {
+      bestCoalPerp = align.perpDist;
+      hitCoalIdx = i;
+    }
+  }
+
+  if (hitCoalIdx !== -1) {
+    const vein = activeCoalVeins[hitCoalIdx];
+    const effective = profile.orePower > 0;
+    events.push({
+      type: "MINE",
+      x: vein.x,
+      y: vein.y + 0.52,
+      z: vein.z,
+      effective,
+    });
+    if (effective) {
+      const dmg = profile.orePower + (isHeavy ? 1 : 0);
+      vein.hp -= dmg;
+      if (vein.hp <= 0) {
+        vein.depleted = true;
+        vein.regrowTimer = COAL_VEIN_REGROW_SECONDS;
+        for (let k = 0; k < COAL_PER_VEIN; k++) {
+          const ang = nextStateRand(state) * Math.PI * 2;
+          let dx = vein.x + Math.cos(ang) * (0.4 + nextStateRand(state) * 0.45);
+          let dz = vein.z + Math.sin(ang) * (0.4 + nextStateRand(state) * 0.45);
+          if (state.activeZone === "CAVE") {
+            [dx, dz] = constrainEntityToCave(dx, dz, 0.4, state.cavePillars);
+          }
+          state.drops.push({
+            id: allocEntityId(state, "drop"),
+            zone: state.activeZone,
+            kind: "COAL",
+            amount: 1,
+            x: dx,
+            y: getActiveFloorHeight(state.activeZone, dx, dz) + 0.55,
+            z: dz,
+            vx: Math.cos(ang) * 1.4,
+            vy: 2.4 + nextStateRand(state) * 0.9,
+            vz: Math.sin(ang) * 1.4,
+            age: 0,
+          });
+        }
+      }
+    }
+    return;
+  }
+
+  // No trees inside the Cave!
+  if (state.activeZone === "CAVE") return;
 
   // 3. Otherwise check closest live Tree along the active crosshair ray
   let hitTreeIdx = -1;

@@ -1,5 +1,13 @@
 import {
   CAMPFIRE_FEAR_RADIUS,
+  CAVE_BOSS_X,
+  CAVE_BOSS_Z,
+  CAVE_BRUTE_ATTACK_RANGE,
+  CAVE_BRUTE_DAMAGE,
+  CAVE_BRUTE_HP,
+  CAVE_BRUTE_SPEED,
+  CAVE_BRUTE_WINDUP_MAX,
+  CAVE_BRUTE_WINDUP_MIN,
   FROST_WOLF_DAMAGE_BONUS,
   FROST_WOLF_HP_MULT,
   FROST_WOLF_SPEED_MULT,
@@ -37,9 +45,11 @@ import type {
   SurvivalEvent,
   WorldState,
 } from "../types";
+import { getCaveFloorHeight } from "./caveGen";
 import { resolveMonsterStrikeOnPlayer } from "./combat";
 import {
   allocEntityId,
+  getActiveFloorHeight,
   nextStateRand,
   resolveEntityCollisions,
 } from "./physics";
@@ -48,6 +58,44 @@ import { getGroundHeight } from "./worldGen";
 // ============================================================================
 // Forest Stalker & Snow Peak Frost Wolf Spawning & Telegraph AI
 // ============================================================================
+
+export function spawnCaveBrute(state: WorldState): void {
+  for (let i = 0; i < state.monsters.length; i++) {
+    if (state.monsters[i].kind === "CAVE_BRUTE") return;
+  }
+  const monster: MonsterEntity = {
+    id: allocEntityId(state, "brute"),
+    zone: "CAVE",
+    kind: "CAVE_BRUTE",
+    x: CAVE_BOSS_X,
+    y: getCaveFloorHeight(CAVE_BOSS_X, CAVE_BOSS_Z),
+    z: CAVE_BOSS_Z,
+    vx: 0,
+    vz: 0,
+    yaw: 0,
+    hp: CAVE_BRUTE_HP,
+    maxHp: CAVE_BRUTE_HP,
+    speed: CAVE_BRUTE_SPEED,
+    damage: CAVE_BRUTE_DAMAGE,
+    armored: true,
+    armorBrokenTimer: 0,
+    aiState: "PATROL",
+    attackPhase: "IDLE",
+    attackPhaseTimer: 0,
+    attackStrikeDealt: false,
+    staggerTimer: 0,
+    slowTimer: 0,
+    trapTickAccum: 0,
+    targetFenceId: null,
+    attackCooldown: 1.0,
+    attackAnimTimer: 0,
+    hitFlashTimer: 0,
+    growlCooldown: 3.5,
+    patrolAngle: 0,
+    patrolTimer: 3.0,
+  };
+  state.monsters.push(monster);
+}
 
 export function spawnMonster(
   state: WorldState,
@@ -59,7 +107,11 @@ export function spawnMonster(
   maxDist: number,
   maxCap: number
 ): boolean {
-  if (state.monsters.length >= maxCap) return false;
+  let surfaceCount = 0;
+  for (let i = 0; i < state.monsters.length; i++) {
+    if (state.monsters[i].zone === "SURFACE") surfaceCount++;
+  }
+  if (surfaceCount >= maxCap) return false;
 
   const angle = nextStateRand(state) * Math.PI * 2;
   const dist = minDist + nextStateRand(state) * (maxDist - minDist);
@@ -89,6 +141,7 @@ export function spawnMonster(
 
   const monster: MonsterEntity = {
     id: allocEntityId(state, isWolf ? "wolf" : "mob"),
+    zone: "SURFACE",
     kind,
     x: sx,
     y: getGroundHeight(sx, sz),
@@ -100,6 +153,8 @@ export function spawnMonster(
     maxHp,
     speed,
     damage,
+    armored: false,
+    armorBrokenTimer: 0,
     aiState: "PATROL",
     attackPhase: "IDLE",
     attackPhaseTimer: 0,
@@ -158,10 +213,11 @@ function dropLootOnTrapKill(state: WorldState, m: MonsterEntity): void {
     }
     state.drops.push({
       id: allocEntityId(state, "drop"),
+      zone: m.zone,
       kind,
       amount,
       x: dx,
-      y: getGroundHeight(dx, dz) + 0.5,
+      y: getActiveFloorHeight(m.zone, dx, dz) + 0.5,
       z: dz,
       vx: Math.cos(ang) * 1.1,
       vy: 2.0,
@@ -186,94 +242,114 @@ export function updateMonsters(
   events: SurvivalEvent[]
 ): void {
   const p = state.player;
-  const isBeaconDefending = state.beacon.status === "DEFENDING";
+  const inCave = state.activeZone === "CAVE";
+  const isBeaconDefending =
+    !inCave && state.beacon.status === "DEFENDING";
 
-  // 1. Night Forest Spawner
-  if (state.isNight) {
-    state.monsterSpawnTimer -= dt;
-    if (state.monsterSpawnTimer <= 0) {
-      spawnNightMonster(state, events);
-      state.monsterSpawnTimer = Math.max(
-        5.5,
-        MONSTER_SPAWN_INTERVAL - (state.dayNumber - 1) * 1.1
-      );
-    }
-  }
-
-  // 2. Alpine Snow Peak Frost Wolf Spawner (active even in daylight when climbing Snow Peak!)
-  if (p.y >= SNOW_WEATHER_START_Y && !isBeaconDefending) {
-    state.snowMonsterSpawnTimer -= dt;
-    if (state.snowMonsterSpawnTimer <= 0) {
-      let wolfCount = 0;
-      for (let i = 0; i < state.monsters.length; i++) {
-        if (state.monsters[i].kind === "FROST_WOLF") wolfCount++;
+  // Surface-only spawners pause cleanly while exploring the Deep Mine Cave!
+  if (!inCave) {
+    // 1. Night Forest Spawner
+    if (state.isNight) {
+      state.monsterSpawnTimer -= dt;
+      if (state.monsterSpawnTimer <= 0) {
+        spawnNightMonster(state, events);
+        state.monsterSpawnTimer = Math.max(
+          5.5,
+          MONSTER_SPAWN_INTERVAL - (state.dayNumber - 1) * 1.1
+        );
       }
-      if (wolfCount < 3) {
+    }
+
+    // 2. Alpine Snow Peak Frost Wolf Spawner (active even in daylight when climbing Snow Peak!)
+    if (p.y >= SNOW_WEATHER_START_Y && !isBeaconDefending) {
+      state.snowMonsterSpawnTimer -= dt;
+      if (state.snowMonsterSpawnTimer <= 0) {
+        let wolfCount = 0;
+        for (let i = 0; i < state.monsters.length; i++) {
+          if (
+            state.monsters[i].zone === "SURFACE" &&
+            state.monsters[i].kind === "FROST_WOLF"
+          ) {
+            wolfCount++;
+          }
+        }
+        if (wolfCount < 3) {
+          spawnMonster(
+            state,
+            events,
+            "FROST_WOLF",
+            state.beacon.x,
+            state.beacon.z,
+            16,
+            30,
+            9
+          );
+        }
+        state.snowMonsterSpawnTimer = 14 + nextStateRand(state) * 6;
+      }
+    }
+
+    // 3. Summit Beacon 45-second Defense Wave Spawner
+    if (isBeaconDefending) {
+      state.beacon.waveSpawnTimer -= dt;
+      if (state.beacon.waveSpawnTimer <= 0) {
+        const waveKind: MonsterKind =
+          nextStateRand(state) < 0.72 ? "FROST_WOLF" : "STALKER";
         spawnMonster(
           state,
           events,
-          "FROST_WOLF",
+          waveKind,
           state.beacon.x,
           state.beacon.z,
-          16,
-          30,
-          9
+          17,
+          28,
+          7
         );
+        state.beacon.waveSpawnTimer = 6.2;
       }
-      state.snowMonsterSpawnTimer = 14 + nextStateRand(state) * 6;
-    }
-  }
-
-  // 3. Summit Beacon 45-second Defense Wave Spawner
-  if (isBeaconDefending) {
-    state.beacon.waveSpawnTimer -= dt;
-    if (state.beacon.waveSpawnTimer <= 0) {
-      const waveKind: MonsterKind =
-        nextStateRand(state) < 0.72 ? "FROST_WOLF" : "STALKER";
-      spawnMonster(
-        state,
-        events,
-        waveKind,
-        state.beacon.x,
-        state.beacon.z,
-        17,
-        28,
-        7
-      );
-      state.beacon.waveSpawnTimer = 6.2;
     }
   }
 
   for (let i = state.monsters.length - 1; i >= 0; i--) {
     const m = state.monsters[i];
+    // Strictly skip monsters belonging to the inactive zone!
+    if (m.zone !== state.activeZone) continue;
+
     m.attackCooldown = Math.max(0, m.attackCooldown - dt);
     m.attackAnimTimer = Math.max(0, m.attackAnimTimer - dt);
     m.hitFlashTimer = Math.max(0, m.hitFlashTimer - dt);
     m.growlCooldown = Math.max(0, m.growlCooldown - dt);
     m.slowTimer = Math.max(0, m.slowTimer - dt);
+    m.armorBrokenTimer = Math.max(0, m.armorBrokenTimer - dt);
 
-    // Check Spike Trap overlap -> 35% slow + periodic bleed damage
+    const isBrute = m.kind === "CAVE_BRUTE";
+    const mobRadius = isBrute ? 1.05 : 0.52;
+    const attackRange = isBrute ? CAVE_BRUTE_ATTACK_RANGE : MONSTER_ATTACK_RANGE;
+
+    // Check Spike Trap overlap (Surface only)
     let onSpikeTrap = false;
-    for (let sIdx = state.structures.length - 1; sIdx >= 0; sIdx--) {
-      const st = state.structures[sIdx];
-      if (st.kind !== "SPIKE_TRAP") continue;
-      if (Math.hypot(m.x - st.x, m.z - st.z) <= SPIKE_TRAP_RADIUS) {
-        onSpikeTrap = true;
-        m.slowTimer = 0.6;
-        m.trapTickAccum += dt;
-        if (m.trapTickAccum >= 0.65) {
-          m.trapTickAccum = 0;
-          m.hp -= SPIKE_TRAP_DPS * 0.65;
-          m.hitFlashTimer = 0.12;
-          st.hp -= 3;
-          events.push({ type: "TRAP_TRIGGER", x: m.x, y: m.y + 0.35, z: m.z });
-          if (st.hp <= 0) {
-            const brokenId = st.id;
-            state.structures.splice(sIdx, 1);
-            events.push({ type: "FENCE_BROKEN", structureId: brokenId });
+    if (!inCave) {
+      for (let sIdx = state.structures.length - 1; sIdx >= 0; sIdx--) {
+        const st = state.structures[sIdx];
+        if (st.kind !== "SPIKE_TRAP") continue;
+        if (Math.hypot(m.x - st.x, m.z - st.z) <= SPIKE_TRAP_RADIUS) {
+          onSpikeTrap = true;
+          m.slowTimer = 0.6;
+          m.trapTickAccum += dt;
+          if (m.trapTickAccum >= 0.65) {
+            m.trapTickAccum = 0;
+            m.hp -= SPIKE_TRAP_DPS * 0.65;
+            m.hitFlashTimer = 0.12;
+            st.hp -= 3;
+            events.push({ type: "TRAP_TRIGGER", x: m.x, y: m.y + 0.35, z: m.z });
+            if (st.hp <= 0) {
+              const brokenId = st.id;
+              state.structures.splice(sIdx, 1);
+              events.push({ type: "FENCE_BROKEN", structureId: brokenId });
+            }
           }
+          break;
         }
-        break;
       }
     }
     if (!onSpikeTrap) {
@@ -293,8 +369,9 @@ export function updateMonsters(
       continue;
     }
 
-    // Daytime retreat into mist (skip during Summit Beacon defense or for alpine Frost Wolves on Snow Peak!)
+    // Daytime retreat into mist (skip inside Cave, during Summit Beacon defense, or for alpine Frost Wolves!)
     const staysActiveInDay =
+      inCave ||
       isBeaconDefending ||
       (m.kind === "FROST_WOLF" && m.y >= SNOW_WEATHER_START_Y - 0.5);
     if (!state.isNight && !staysActiveInDay) {
@@ -316,7 +393,7 @@ export function updateMonsters(
     const effectiveSpeed =
       m.slowTimer > 0 ? m.speed * SPIKE_TRAP_SLOW_FACTOR : m.speed;
 
-    // 0. STAGGERED state (1.6s after Timed Parry or heavy windup interrupt)
+    // 0. STAGGERED state (after Timed Parry or Armor Break!)
     if (m.staggerTimer > 0) {
       m.staggerTimer = Math.max(0, m.staggerTimer - dt);
       m.aiState = "STAGGERED";
@@ -326,13 +403,14 @@ export function updateMonsters(
       const [cx, cz] = resolveEntityCollisions(
         m.x + m.vx * dt,
         m.z + m.vz * dt,
-        0.52,
+        mobRadius,
         state,
-        true
+        true,
+        m.zone
       );
       m.x = cx;
       m.z = cz;
-      m.y = getGroundHeight(m.x, m.z);
+      m.y = getActiveFloorHeight(m.zone, m.x, m.z);
       continue;
     }
 
@@ -345,14 +423,13 @@ export function updateMonsters(
       m.growlCooldown = 5.5 + nextStateRand(state) * 6.5;
     }
 
-    // Active Player Attack Telegraph State Machine: WINDUP (0.52-0.64s) -> STRIKE -> RECOVER
+    // Active Player Attack Telegraph State Machine: WINDUP -> STRIKE -> RECOVER
     if (m.attackPhase !== "IDLE") {
       m.aiState = "ATTACK_PLAYER";
       m.attackPhaseTimer = Math.max(0, m.attackPhaseTimer - dt);
       m.yaw = Math.atan2(dxP, dzP);
 
       if (m.attackPhase === "WINDUP") {
-        // Telegraphed pause: monster plants feet & raises claws before lunging
         m.vx *= Math.exp(-10 * dt);
         m.vz *= Math.exp(-10 * dt);
         if (m.attackPhaseTimer <= 0) {
@@ -360,77 +437,82 @@ export function updateMonsters(
           m.attackPhaseTimer = MONSTER_STRIKE_DURATION;
           m.attackAnimTimer = 0.34;
           m.attackStrikeDealt = false;
-          // Short forward lunge impulse on strike release
           const dirX = dxP / (distP || 1);
           const dirZ = dzP / (distP || 1);
-          m.vx = dirX * 3.8;
-          m.vz = dirZ * 3.8;
+          m.vx = dirX * (isBrute ? 4.4 : 3.8);
+          m.vz = dirZ * (isBrute ? 4.4 : 3.8);
         }
       } else if (m.attackPhase === "STRIKE") {
-        if (!m.attackStrikeDealt && m.attackPhaseTimer <= MONSTER_STRIKE_DURATION * 0.65) {
+        if (
+          !m.attackStrikeDealt &&
+          m.attackPhaseTimer <= MONSTER_STRIKE_DURATION * 0.65
+        ) {
           m.attackStrikeDealt = true;
-          if (distP <= MONSTER_ATTACK_RANGE + 0.55) {
+          if (distP <= attackRange + 0.65) {
             resolveMonsterStrikeOnPlayer(state, m, events);
           }
         }
         if (m.attackPhase === "STRIKE" && m.attackPhaseTimer <= 0) {
           m.attackPhase = "RECOVER";
-          m.attackPhaseTimer = MONSTER_RECOVER_DURATION;
+          m.attackPhaseTimer = isBrute
+            ? MONSTER_RECOVER_DURATION + 0.35
+            : MONSTER_RECOVER_DURATION;
         }
       } else if (m.attackPhase === "RECOVER") {
         m.vx *= Math.exp(-9 * dt);
         m.vz *= Math.exp(-9 * dt);
         if (m.attackPhaseTimer <= 0) {
           m.attackPhase = "IDLE";
-          m.attackCooldown = MONSTER_ATTACK_COOLDOWN;
+          m.attackCooldown = isBrute
+            ? MONSTER_ATTACK_COOLDOWN + 0.35
+            : MONSTER_ATTACK_COOLDOWN;
         }
       }
 
       const [cx, cz] = resolveEntityCollisions(
         m.x + m.vx * dt,
         m.z + m.vz * dt,
-        0.52,
+        mobRadius,
         state,
-        true
+        true,
+        m.zone
       );
       m.x = cx;
       m.z = cz;
-      m.y = getGroundHeight(m.x, m.z);
+      m.y = getActiveFloorHeight(m.zone, m.x, m.z);
       continue;
     }
 
-    // 1. Check Firelight Fear (Lit Campfires & Player Torch / Iron Lantern)
+    // 1. Check Firelight Fear (Cave Brute boss is fearless of torches!)
     let fleeFromX: number | null = null;
     let fleeFromZ: number | null = null;
 
-    for (let sIdx = 0; sIdx < state.structures.length; sIdx++) {
-      const s = state.structures[sIdx];
-      if (s.kind !== "CAMPFIRE" || s.fuel <= 0) continue;
-      if (Math.hypot(m.x - s.x, m.z - s.z) < CAMPFIRE_FEAR_RADIUS) {
-        fleeFromX = s.x;
-        fleeFromZ = s.z;
-        break;
+    if (!isBrute && !inCave) {
+      for (let sIdx = 0; sIdx < state.structures.length; sIdx++) {
+        const s = state.structures[sIdx];
+        if (s.kind !== "CAMPFIRE" || s.fuel <= 0) continue;
+        if (Math.hypot(m.x - s.x, m.z - s.z) < CAMPFIRE_FEAR_RADIUS) {
+          fleeFromX = s.x;
+          fleeFromZ = s.z;
+          break;
+        }
       }
-    }
 
-    const handFearR =
-      p.lightGear === "lantern" ? LANTERN_FEAR_RADIUS : TORCH_FEAR_RADIUS;
-    if (
-      fleeFromX === null &&
-      p.hasTorch &&
-      p.torchLit &&
-      distP < handFearR
-    ) {
-      fleeFromX = p.x;
-      fleeFromZ = p.z;
+      const handFearR =
+        p.lightGear === "lantern" ? LANTERN_FEAR_RADIUS : TORCH_FEAR_RADIUS;
+      if (fleeFromX === null && p.hasTorch && p.torchLit && distP < handFearR) {
+        fleeFromX = p.x;
+        fleeFromZ = p.z;
+      }
     }
 
     let desiredVx = 0;
     let desiredVz = 0;
-
-    const detectRadius = isBeaconDefending
-      ? MONSTER_DETECT_RADIUS * 2.1
-      : MONSTER_DETECT_RADIUS;
+    const detectRadius = isBrute
+      ? 22.0
+      : isBeaconDefending
+        ? MONSTER_DETECT_RADIUS * 2.1
+        : MONSTER_DETECT_RADIUS;
 
     if (fleeFromX !== null && fleeFromZ !== null) {
       m.aiState = "FLEE_LIGHT";
@@ -444,23 +526,24 @@ export function updateMonsters(
       desiredVz = (awayZ * 0.82 + awayX * 0.45) * effectiveSpeed * 0.95;
       m.yaw = Math.atan2(-awayX, -awayZ);
     } else if (distP <= detectRadius) {
-      // Check if a Fence or Stone Wall blocks direct path to player
       let blockingWall: StructureEntity | null = null;
       let blockingDist = 2.65;
       const dirToPX = dxP / (distP || 1);
       const dirToPZ = dzP / (distP || 1);
 
-      for (let sIdx = 0; sIdx < state.structures.length; sIdx++) {
-        const s = state.structures[sIdx];
-        if (s.kind !== "FENCE" && s.kind !== "STONE_WALL") continue;
-        const fdx = s.x - m.x;
-        const fdz = s.z - m.z;
-        const fDist = Math.hypot(fdx, fdz);
-        if (fDist < blockingDist) {
-          const alignment = (fdx * dirToPX + fdz * dirToPZ) / (fDist || 1);
-          if (alignment > 0.35 && fDist < distP) {
-            blockingDist = fDist;
-            blockingWall = s;
+      if (!inCave) {
+        for (let sIdx = 0; sIdx < state.structures.length; sIdx++) {
+          const s = state.structures[sIdx];
+          if (s.kind !== "FENCE" && s.kind !== "STONE_WALL") continue;
+          const fdx = s.x - m.x;
+          const fdz = s.z - m.z;
+          const fDist = Math.hypot(fdx, fdz);
+          if (fDist < blockingDist) {
+            const alignment = (fdx * dirToPX + fdz * dirToPZ) / (fDist || 1);
+            if (alignment > 0.35 && fDist < distP) {
+              blockingDist = fDist;
+              blockingWall = s;
+            }
           }
         }
       }
@@ -491,23 +574,28 @@ export function updateMonsters(
             m.targetFenceId = null;
           }
         }
-      } else if (distP <= MONSTER_ATTACK_RANGE && m.attackCooldown <= 0) {
-        // Begin unmistakable WINDUP telegraph before STRIKE!
+      } else if (distP <= attackRange && m.attackCooldown <= 0) {
         m.aiState = "ATTACK_PLAYER";
         m.targetFenceId = null;
         m.yaw = Math.atan2(dxP, dzP);
         m.attackPhase = "WINDUP";
-        const wMin =
-          m.kind === "FROST_WOLF" ? FROST_WOLF_WINDUP_MIN : MONSTER_WINDUP_MIN;
-        const wMax =
-          m.kind === "FROST_WOLF" ? FROST_WOLF_WINDUP_MAX : MONSTER_WINDUP_MAX;
+        const wMin = isBrute
+          ? CAVE_BRUTE_WINDUP_MIN
+          : m.kind === "FROST_WOLF"
+            ? FROST_WOLF_WINDUP_MIN
+            : MONSTER_WINDUP_MIN;
+        const wMax = isBrute
+          ? CAVE_BRUTE_WINDUP_MAX
+          : m.kind === "FROST_WOLF"
+            ? FROST_WOLF_WINDUP_MAX
+            : MONSTER_WINDUP_MAX;
         m.attackPhaseTimer = wMin + nextStateRand(state) * (wMax - wMin);
         m.attackStrikeDealt = false;
         events.push({
           type: "MONSTER_WINDUP",
           monsterId: m.id,
           x: m.x,
-          y: m.y + 1.45,
+          y: m.y + (isBrute ? 2.1 : 1.45),
           z: m.z,
         });
       } else {
@@ -520,14 +608,29 @@ export function updateMonsters(
     } else {
       m.aiState = "PATROL";
       m.targetFenceId = null;
-      m.patrolTimer -= dt;
-      if (m.patrolTimer <= 0) {
-        m.patrolTimer = 2.5 + nextStateRand(state) * 3.5;
-        m.patrolAngle += (nextStateRand(state) - 0.5) * 1.8;
+      if (isBrute) {
+        // Cave Brute guards the Great Cavern smoothly around its stone dais
+        const toHomeX = CAVE_BOSS_X - m.x;
+        const toHomeZ = CAVE_BOSS_Z - m.z;
+        const homeDist = Math.hypot(toHomeX, toHomeZ);
+        if (homeDist > 5.0) {
+          desiredVx = (toHomeX / homeDist) * effectiveSpeed * 0.55;
+          desiredVz = (toHomeZ / homeDist) * effectiveSpeed * 0.55;
+          m.yaw = Math.atan2(desiredVx, desiredVz);
+        } else {
+          desiredVx = 0;
+          desiredVz = 0;
+        }
+      } else {
+        m.patrolTimer -= dt;
+        if (m.patrolTimer <= 0) {
+          m.patrolTimer = 2.5 + nextStateRand(state) * 3.5;
+          m.patrolAngle += (nextStateRand(state) - 0.5) * 1.8;
+        }
+        desiredVx = Math.cos(m.patrolAngle) * effectiveSpeed * 0.45;
+        desiredVz = Math.sin(m.patrolAngle) * effectiveSpeed * 0.45;
+        m.yaw = Math.atan2(desiredVx, desiredVz);
       }
-      desiredVx = Math.cos(m.patrolAngle) * effectiveSpeed * 0.45;
-      desiredVz = Math.sin(m.patrolAngle) * effectiveSpeed * 0.45;
-      m.yaw = Math.atan2(desiredVx, desiredVz);
     }
 
     const blend = Math.min(1, dt * 7);
@@ -537,12 +640,13 @@ export function updateMonsters(
     const [cx, cz] = resolveEntityCollisions(
       m.x + m.vx * dt,
       m.z + m.vz * dt,
-      0.52,
+      mobRadius,
       state,
-      true
+      true,
+      m.zone
     );
     m.x = cx;
     m.z = cz;
-    m.y = getGroundHeight(m.x, m.z);
+    m.y = getActiveFloorHeight(m.zone, m.x, m.z);
   }
 }
