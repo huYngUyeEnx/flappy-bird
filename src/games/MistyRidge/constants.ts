@@ -1,15 +1,52 @@
-import type { CraftRecipeId, CraftRecipeSpec, SurvivalInput, SurvivalSettings } from "./types";
+import type {
+  CraftRecipeId,
+  CraftRecipeSpec,
+  CraftTab,
+  GraphicsQuality,
+  PlacementKind,
+  SurvivalInput,
+  SurvivalSettings,
+  TreeKind,
+} from "./types";
 
 // ============================================================================
 // World & Deterministic Generation Constants (Ready for Online Delta-Sync)
 // ============================================================================
 export const WORLD_SEED = 20260405;
-export const WORLD_RADIUS = 58; // Playable plateau radius in meters
-export const TERRAIN_SIZE = 180; // Rendered mesh span (extends over misty slopes)
+export const WORLD_RADIUS = 108; // Expanded 108m plateau + Northern Snow Peak Summit
+export const TERRAIN_SIZE = 300; // Single unified heightmap terrain mesh span
 export const CLEARING_RADIUS = 8.5; // Safe open glade at spawn (0, 0)
-export const INITIAL_TREE_COUNT = 115;
-export const INITIAL_ROCK_COUNT = 34;
-export const INITIAL_BERRY_BUSH_COUNT = 24;
+export const INITIAL_TREE_COUNT = 165;
+export const INITIAL_ROCK_COUNT = 46;
+export const INITIAL_BERRY_BUSH_COUNT = 26;
+export const INITIAL_FIBER_COUNT = 34;
+export const INITIAL_IRON_VEIN_COUNT = 18;
+export const INITIAL_FROST_CRYSTAL_COUNT = 10;
+
+// Snow Peak Summit & Frostbite Zone Constants (Single Heightmap)
+export const SUMMIT_X = -24;
+export const SUMMIT_Z = -72;
+export const SUMMIT_CLEARING_RADIUS = 9.5;
+export const SNOW_LINE_Y = 7.2; // Frostbite & snow ground transition elevation
+export const SNOW_WEATHER_START_Y = 5.5; // GPU snowfall Points activates above this altitude
+export const WARMTH_FROSTBITE_MULT = 2.2; // 2.2x warmth drain on Snow Peak without Fur Coat / Heat
+export const FURNACE_WARMTH_RADIUS = 8.0; // Stone Furnace also warms against mountain frostbite!
+export const PROP_SHADOW_CULL_DIST = 45.0; // Disable prop castShadow beyond 45m for WebGL FPS
+
+// Summit Beacon Objective (45s Defense Finale -> Victory / Endless)
+export const BEACON_REQUIRED_INGOTS = 3;
+export const BEACON_REQUIRED_CRYSTALS = 3;
+export const BEACON_DEFENSE_DURATION = 45;
+export const BEACON_COLLISION_RADIUS = 1.45;
+export const BEACON_INTERACT_RADIUS = 4.5;
+export const FROST_CRYSTAL_REGROW_SECONDS = 180;
+
+export const RESOURCE_REGROW_SAFE_CAMP_RADIUS = 12.0; // Respawn nodes outside > 12m from camp/spawn
+export const FIBER_PER_NODE = 2;
+export const FIBER_REGROW_SECONDS = 135;
+export const IRON_VEIN_MAX_HP = 5;
+export const IRON_ORE_PER_VEIN = 3;
+export const IRON_VEIN_REGROW_SECONDS = 240;
 
 // ============================================================================
 // Day / Night Cycle (180s full cycle; starts at dusk 55s before full nightfall)
@@ -25,6 +62,7 @@ export const PLAYER_EYE_HEIGHT = 1.64;
 export const PLAYER_RADIUS = 0.42;
 export const PLAYER_WALK_SPEED = 4.9;
 export const PLAYER_SPRINT_SPEED = 7.8;
+export const PLAYER_BLOCK_SPEED_MULT = 0.45; // 45% movement speed while holding RMB Block
 export const PLAYER_JUMP_VELOCITY = 6.8;
 export const GRAVITY = -19.5;
 
@@ -34,71 +72,421 @@ export const MAX_WARMTH = 100;
 
 export const STAMINA_SPRINT_DRAIN = 21;
 export const STAMINA_SWING_COST = 9;
+export const STAMINA_HEAVY_SWING_COST = 18;
+export const STAMINA_BLOCK_HIT_COST = 11;
+export const STAMINA_PARRY_REFUND = 15;
 export const STAMINA_REGEN_IDLE = 24;
 export const STAMINA_REGEN_WALK = 13;
+export const STAMINA_REGEN_BLOCK = 6;
 
 export const WARMTH_DAY_REGEN = 3.2;
 export const WARMTH_NIGHT_BASE_DRAIN = 2.15;
 export const WARMTH_NIGHT_ESCALATION = 0.32; // Colder each subsequent night
 export const WARMTH_CAMPFIRE_REGEN = 15.5;
 export const WARMTH_TORCH_REGEN = 2.6;
+export const WARMTH_LANTERN_REGEN = 4.2;
+export const SHELTER_WARMTH_REDUCTION = 0.6; // Shelter reduces night warmth loss by 60%
+export const FUR_COAT_WARMTH_REDUCTION = 0.45; // Fur coat reduces night warmth loss by 45%
 export const HYPOTHERMIA_HP_DRAIN = 4.6;
 
 // ============================================================================
-// Combat, Gathering & Resource Yields
+// Combat, Block/Parry, Heavy Attack & Resource Yields
 // ============================================================================
 export const AXE_SWING_DURATION = 0.44;
+export const SPEAR_SWING_DURATION = 0.36;
+export const HEAVY_SWING_DURATION = 0.54;
 export const AXE_HIT_TIME = 0.17;
-export const AXE_RANGE = 3.35;
+export const HEAVY_CHARGE_THRESHOLD = 0.35; // Hold LMB >= 0.35s for Heavy Attack
+export const HEAVY_DAMAGE_MULT = 1.6;
+export const PARRY_BASE_WINDOW = 0.22; // First 0.22s of RMB hold triggers Timed Parry
+export const PARRY_WOOD_SHIELD_BONUS = 0.04; // +0.04s -> 0.26s
+export const PARRY_IRON_SHIELD_BONUS = 0.06; // +0.06s -> 0.28s
+export const PARRY_STAGGER_DURATION = 1.6;
+export const PARRY_RIPOSTE_MULT = 1.8; // Next hit after Parry deals x1.8 damage
+export const PARRY_RIPOSTE_WINDOW = 3.2;
+export const PARRY_HITSTOP_SECONDS = 0.06; // ~60ms tactile hitstop on Timed Parry
+
+export const BLOCK_REDUCTION_WEAPON = 0.65; // 65% damage reduction with Axe/Spear
+export const BLOCK_REDUCTION_WOOD_SHIELD = 0.8; // 80% with Wood Shield
+export const BLOCK_REDUCTION_IRON_SHIELD = 0.85; // 85% with Iron Shield
+
+export const AXE_RANGE = 3.25;
+export const IRON_AXE_RANGE = 3.35;
+export const SPEAR_RANGE = 3.75; // Clearly out-ranges Axe & stalker claws
 export const AXE_MONSTER_DAMAGE = 20;
+export const IRON_AXE_MONSTER_DAMAGE = 29;
+export const PICKAXE_MONSTER_DAMAGE = 16;
+export const IRON_PICKAXE_MONSTER_DAMAGE = 22;
+export const SPEAR_MONSTER_DAMAGE = 25;
+
 export const INTERACT_RANGE = 3.6;
 export const INTERACT_COOLDOWN = 0.12;
 export const DROP_MAGNET_RANGE = 1.85;
 
-export const TREE_MAX_HP = 4; // 4 swings to fell a pine tree
+export const TREE_MAX_HP = 4; // Base swings for standard pine_tall
 export const TREE_FALL_DURATION = 1.2;
-export const FALLING_TREE_LENGTH = 4.5; // Approximate collision reach of a scale-1 fallen trunk
+export const FALLING_TREE_LENGTH = 4.5;
 export const WOOD_PER_TREE = 3;
 export const STONE_PER_ROCK = 2;
 export const BERRIES_PER_BUSH = 2;
 export const BERRY_REGROW_SECONDS = 165;
-export const BERRY_HEAL_AMOUNT = 25;
+
+export const BERRY_HEAL_AMOUNT = 22;
+export const ROASTED_BERRY_HEAL_AMOUNT = 34;
+export const ROASTED_BERRY_WARMTH_GAIN = 12;
+export const BANDAGE_HEAL_AMOUNT = 35;
+export const COOKED_MEAT_HEAL_AMOUNT = 45;
+export const COOKED_MEAT_WARMTH_GAIN = 20;
 
 // ============================================================================
-// Crafting Recipes & Structures (MVP: Campfire, Hand Torch, Wooden Fence)
+// 5 Deterministic Tree Archetypes (1-to-1 Synced Between Engine & Painterly Scene)
 // ============================================================================
-export const RECIPES: Record<CraftRecipeId, CraftRecipeSpec> = {
+
+export interface TreeArchetypeSpec {
+  kind: TreeKind;
+  label: string;
+  weight: number;
+  baseHeight: number;
+  baseTrunkRadius: number;
+  minHeight: number;
+  maxHeight: number;
+  minTrunkRadius: number;
+  maxTrunkRadius: number;
+  hpMultiplier: number;
+  woodYield: number;
+  fallReachFactor: number;
+  minSpacingPad: number;
+  minDistFromSpawn: number;
+  maxLeanRad: number;
+  cardsByQuality: Readonly<Record<GraphicsQuality, number>>;
+}
+
+export const TREE_KIND_ORDER: readonly TreeKind[] = [
+  "sapling_short",
+  "pine_tall",
+  "broadleaf_round",
+  "oak_wide",
+  "ancient_giant",
+];
+
+export const TREE_ARCHETYPES: Readonly<Record<TreeKind, TreeArchetypeSpec>> = {
+  sapling_short: {
+    kind: "sapling_short",
+    label: "Cây non",
+    weight: 0.22,
+    baseHeight: 4.4,
+    baseTrunkRadius: 0.22,
+    minHeight: 3.5,
+    maxHeight: 5.2,
+    minTrunkRadius: 0.18,
+    maxTrunkRadius: 0.27,
+    hpMultiplier: 0.75,
+    woodYield: 2,
+    fallReachFactor: 0.72,
+    minSpacingPad: 2.35,
+    minDistFromSpawn: 10.0,
+    maxLeanRad: 0.055,
+    cardsByQuality: { low: 30, medium: 48, high: 72 },
+  },
+  pine_tall: {
+    kind: "pine_tall",
+    label: "Cây thông",
+    weight: 0.32,
+    baseHeight: 9.2,
+    baseTrunkRadius: 0.34,
+    minHeight: 7.6,
+    maxHeight: 11.2,
+    minTrunkRadius: 0.28,
+    maxTrunkRadius: 0.42,
+    hpMultiplier: 1.0,
+    woodYield: 3,
+    fallReachFactor: 0.64,
+    minSpacingPad: 3.05,
+    minDistFromSpawn: 10.0,
+    maxLeanRad: 0.032,
+    cardsByQuality: { low: 70, medium: 115, high: 170 },
+  },
+  broadleaf_round: {
+    kind: "broadleaf_round",
+    label: "Cây tán tròn",
+    weight: 0.22,
+    baseHeight: 8.2,
+    baseTrunkRadius: 0.4,
+    minHeight: 6.8,
+    maxHeight: 9.8,
+    minTrunkRadius: 0.33,
+    maxTrunkRadius: 0.49,
+    hpMultiplier: 1.25,
+    woodYield: 4,
+    fallReachFactor: 0.66,
+    minSpacingPad: 3.45,
+    minDistFromSpawn: 11.5,
+    maxLeanRad: 0.045,
+    cardsByQuality: { low: 85, medium: 140, high: 210 },
+  },
+  oak_wide: {
+    kind: "oak_wide",
+    label: "Cây sồi tán rộng",
+    weight: 0.14,
+    baseHeight: 10.8,
+    baseTrunkRadius: 0.66,
+    minHeight: 9.4,
+    maxHeight: 12.6,
+    minTrunkRadius: 0.56,
+    maxTrunkRadius: 0.78,
+    hpMultiplier: 1.75,
+    woodYield: 6,
+    fallReachFactor: 0.68,
+    minSpacingPad: 4.55,
+    minDistFromSpawn: 18.5,
+    maxLeanRad: 0.038,
+    cardsByQuality: { low: 110, medium: 180, high: 260 },
+  },
+  ancient_giant: {
+    kind: "ancient_giant",
+    label: "Cây cổ thụ",
+    weight: 0.1,
+    baseHeight: 17.5,
+    baseTrunkRadius: 0.92,
+    minHeight: 15.2,
+    maxHeight: 20.5,
+    minTrunkRadius: 0.78,
+    maxTrunkRadius: 1.1,
+    hpMultiplier: 2.5,
+    woodYield: 9,
+    fallReachFactor: 0.62,
+    minSpacingPad: 5.5,
+    minDistFromSpawn: 20.0,
+    maxLeanRad: 0.022,
+    cardsByQuality: { low: 130, medium: 210, high: 300 },
+  },
+};
+
+// ============================================================================
+// 3-Tier Crafting Recipes & Stations (4 Tabs, <= 4.5m proximity)
+// ============================================================================
+
+export const STATION_INTERACT_RADIUS = 4.5;
+
+export const CRAFT_TABS: ReadonlyArray<{
+  id: CraftTab;
+  label: string;
+  stationNote: string;
+}> = [
+  { id: "FIELD", label: "Tại chỗ", stationNote: "Chế tạo tay & nấu trên Lửa trại" },
+  { id: "WORKBENCH", label: "Bàn chế tạo", stationNote: "Yêu cầu gần Bàn chế tạo (≤ 4.5m)" },
+  { id: "FURNACE", label: "Lò nung", stationNote: "Yêu cầu gần Lò nung (≤ 4.5m)" },
+  { id: "TIER2", label: "Bậc 2 (Sắt)", stationNote: "Yêu cầu Bàn chế tạo (≤ 4.5m) + Thỏi Sắt" },
+];
+
+export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
+  // --- TAB 1: FIELD & CAMPFIRE ---
   CAMPFIRE: {
     id: "CAMPFIRE",
+    tab: "FIELD",
     name: "Lửa trại",
-    description: "Giữ ấm nhanh và tạo vùng sáng đẩy lùi sinh vật đêm. Bấm E nạp thêm Gỗ.",
-    woodCost: 4,
-    stoneCost: 2,
+    description: "Giữ ấm nhanh, đẩy lùi quái và nấu chín Thịt/Quả. Bấm E nạp Gỗ.",
+    costs: { wood: 4, stone: 2 },
+    requiresStation: "NONE",
+    placementKind: "CAMPFIRE",
+    isPlacement: true,
+  },
+  COOK_MEAT: {
+    id: "COOK_MEAT",
+    tab: "FIELD",
+    name: "Nướng Thịt chín",
+    description: "Nướng trên Lửa trại đang cháy. Ăn hồi +45 Máu & +20 Thân nhiệt.",
+    costs: { rawMeat: 1 },
+    requiresStation: "CAMPFIRE",
+    isPlacement: false,
+  },
+  ROAST_BERRY: {
+    id: "ROAST_BERRY",
+    tab: "FIELD",
+    name: "Quả mọng nướng",
+    description: "Nướng trên Lửa trại đang cháy. Ăn hồi +34 Máu & +12 Thân nhiệt.",
+    costs: { berries: 2 },
+    requiresStation: "CAMPFIRE",
+    isPlacement: false,
+  },
+  WORKBENCH: {
+    id: "WORKBENCH",
+    tab: "FIELD",
+    name: "Bàn chế tạo",
+    description: "Trạm chế tạo công cụ, vũ khí, giáp, Lều trú ẩn và Lò nung.",
+    costs: { wood: 6, stone: 2 },
+    requiresStation: "NONE",
+    placementKind: "WORKBENCH",
+    isPlacement: true,
+  },
+  FENCE: {
+    id: "FENCE",
+    tab: "FIELD",
+    name: "Hàng rào gỗ",
+    description: "Hàng rào cọc gỗ chặn đường sinh vật rừng (xoay bằng phím R).",
+    costs: { wood: 2 },
+    requiresStation: "NONE",
+    placementKind: "FENCE",
     isPlacement: true,
   },
   TORCH: {
     id: "TORCH",
+    tab: "FIELD",
     name: "Đuốc cầm tay",
-    description: "Phát sáng di động, giữ ấm chậm và dọa quái lùi lại khi bật bằng phím F.",
-    woodCost: 2,
-    stoneCost: 0,
+    description: "Ánh sáng di động, giữ ấm nhẹ và dọa quái lùi lại (bật/tắt phím F).",
+    costs: { wood: 2, fiber: 1 },
+    requiresStation: "NONE",
     isPlacement: false,
   },
-  FENCE: {
-    id: "FENCE",
-    name: "Hàng rào cọc gỗ",
-    description: "Đặt hàng rào chặn đường quái (xoay bằng phím R hoặc cuộn chuột).",
-    woodCost: 2,
-    stoneCost: 0,
+  BANDAGE: {
+    id: "BANDAGE",
+    tab: "FIELD",
+    name: "Băng gạc sợi",
+    description: "Quấn vết thương nhanh từ Sợi cỏ. Dùng phím Q hồi +35 Máu.",
+    costs: { fiber: 2 },
+    requiresStation: "NONE",
+    isPlacement: false,
+  },
+
+  // --- TAB 2: WORKBENCH ---
+  STONE_PICKAXE: {
+    id: "STONE_PICKAXE",
+    tab: "WORKBENCH",
+    name: "Cuốc đá",
+    description: "Mở ô [2] Hotbar. Đào Vỉa Quặng Sắt hiệu quả để nung Thỏi Sắt.",
+    costs: { wood: 3, stone: 3, fiber: 1 },
+    requiresStation: "WORKBENCH",
+    isPlacement: false,
+  },
+  WOOD_SPEAR: {
+    id: "WOOD_SPEAR",
+    tab: "WORKBENCH",
+    name: "Giáo gỗ",
+    description: "Mở ô [3] Hotbar. Vũ khí tầm đánh xa (~3.7m), tốc độ ra đòn nhanh.",
+    costs: { wood: 4, fiber: 2 },
+    requiresStation: "WORKBENCH",
+    isPlacement: false,
+  },
+  WOOD_SHIELD: {
+    id: "WOOD_SHIELD",
+    tab: "WORKBENCH",
+    name: "Khiên gỗ",
+    description: "Đỡ RMB giảm 80% sát thương và mở rộng cửa sổ Parry thêm +0.04s.",
+    costs: { wood: 5, fiber: 2 },
+    requiresStation: "WORKBENCH",
+    isPlacement: false,
+  },
+  SPIKE_TRAP: {
+    id: "SPIKE_TRAP",
+    tab: "WORKBENCH",
+    name: "Bẫy cọc gai",
+    description: "Làm chậm quái 35% và gây sát thương liên tục khi giẫm phải.",
+    costs: { wood: 4, fiber: 1 },
+    requiresStation: "WORKBENCH",
+    placementKind: "SPIKE_TRAP",
     isPlacement: true,
+  },
+  SHELTER: {
+    id: "SHELTER",
+    tab: "WORKBENCH",
+    name: "Lều trú ẩn",
+    description: "Giảm tụt thân nhiệt 60% khi đứng gần; nhấn E nghỉ qua sáng khi an toàn.",
+    costs: { wood: 8, fiber: 4, hide: 2 },
+    requiresStation: "WORKBENCH",
+    placementKind: "SHELTER",
+    isPlacement: true,
+  },
+  FURNACE: {
+    id: "FURNACE",
+    tab: "WORKBENCH",
+    name: "Lò nung đá",
+    description: "Trạm nung Quặng Sắt thành Thỏi Sắt để mở khóa trang bị Bậc 2.",
+    costs: { stone: 8, wood: 3 },
+    requiresStation: "WORKBENCH",
+    placementKind: "FURNACE",
+    isPlacement: true,
+  },
+  FUR_COAT: {
+    id: "FUR_COAT",
+    tab: "WORKBENCH",
+    name: "Áo khoác lông",
+    description: "Trang bị bị động giữ ấm cơ thể — giảm 45% tốc độ tụt nhiệt ban đêm.",
+    costs: { hide: 4, fiber: 3 },
+    requiresStation: "WORKBENCH",
+    isPlacement: false,
+  },
+
+  // --- TAB 3: FURNACE ---
+  IRON_INGOT: {
+    id: "IRON_INGOT",
+    tab: "FURNACE",
+    name: "Nung Thỏi Sắt",
+    description: "Nung chảy Quặng Sắt + Gỗ trong Lò nung thành +1 Thỏi Sắt nguyên chất.",
+    costs: { ironOre: 2, wood: 2 },
+    requiresStation: "FURNACE",
+    isPlacement: false,
+  },
+
+  // --- TAB 4: TIER 2 (WORKBENCH + IRON) ---
+  IRON_AXE: {
+    id: "IRON_AXE",
+    tab: "TIER2",
+    name: "Rìu Sắt",
+    description: "Nâng cấp ô [1]. Chặt cây nhanh gấp đôi và gây 29 sát thương cận chiến.",
+    costs: { ironIngot: 2, wood: 3, hide: 1 },
+    requiresStation: "WORKBENCH",
+    isPlacement: false,
+  },
+  IRON_PICKAXE: {
+    id: "IRON_PICKAXE",
+    tab: "TIER2",
+    name: "Cuốc Sắt",
+    description: "Nâng cấp ô [2]. Đập vỡ Vỉa Quặng Sắt cực nhanh.",
+    costs: { ironIngot: 2, wood: 3, hide: 1 },
+    requiresStation: "WORKBENCH",
+    isPlacement: false,
+  },
+  IRON_SHIELD: {
+    id: "IRON_SHIELD",
+    tab: "TIER2",
+    name: "Khiên Sắt",
+    description: "Nâng cấp Khiên: đỡ RMB giảm 85% sát thương, +0.06s cửa sổ Parry.",
+    costs: { ironIngot: 3, wood: 2, hide: 2 },
+    requiresStation: "WORKBENCH",
+    isPlacement: false,
+  },
+  STONE_WALL: {
+    id: "STONE_WALL",
+    tab: "TIER2",
+    name: "Tường Đá gia cố",
+    description: "Tường phòng thủ siêu bền (260 HP) chống chịu quái đêm dài lâu.",
+    costs: { stone: 5, ironIngot: 1 },
+    requiresStation: "WORKBENCH",
+    placementKind: "STONE_WALL",
+    isPlacement: true,
+  },
+  IRON_LANTERN: {
+    id: "IRON_LANTERN",
+    tab: "TIER2",
+    name: "Lồng đèn sắt",
+    description: "Thay thế Đuốc (phím F): vùng sáng rộng, giữ ấm tốt & dọa quái xa hơn.",
+    costs: { ironIngot: 2, fiber: 2 },
+    requiresStation: "WORKBENCH",
+    isPlacement: false,
   },
 };
 
-export const RECIPE_LIST: readonly CraftRecipeSpec[] = [
-  RECIPES.CAMPFIRE,
-  RECIPES.TORCH,
-  RECIPES.FENCE,
-];
+export const RECIPE_LIST: readonly CraftRecipeSpec[] = Object.values(RECIPES);
+
+export const STRUCTURE_LABELS: Readonly<Record<PlacementKind, string>> = {
+  CAMPFIRE: "Lửa trại",
+  FENCE: "Hàng rào gỗ",
+  WORKBENCH: "Bàn chế tạo",
+  FURNACE: "Lò nung đá",
+  SPIKE_TRAP: "Bẫy cọc gai",
+  SHELTER: "Lều trú ẩn",
+  STONE_WALL: "Tường Đá",
+};
 
 export const CAMPFIRE_INITIAL_FUEL = 120;
 export const CAMPFIRE_MAX_FUEL = 180;
@@ -108,15 +496,29 @@ export const CAMPFIRE_FEAR_RADIUS = 7.4;
 export const CAMPFIRE_COLLISION_RADIUS = 0.72;
 
 export const TORCH_FEAR_RADIUS = 4.3;
+export const LANTERN_FEAR_RADIUS = 6.2;
 
 export const FENCE_MAX_HP = 100;
-export const FENCE_HALF_WIDTH = 1.55; // 3.1m wide wooden palisade segment
+export const STONE_WALL_MAX_HP = 260;
+export const WORKBENCH_MAX_HP = 140;
+export const FURNACE_MAX_HP = 200;
+export const SHELTER_MAX_HP = 160;
+export const SPIKE_TRAP_MAX_HP = 80;
+export const SPIKE_TRAP_RADIUS = 1.45;
+export const SPIKE_TRAP_DPS = 9;
+export const SPIKE_TRAP_SLOW_FACTOR = 0.65; // 35% slow
+export const SHELTER_WARMTH_RADIUS = 5.0;
+
+export const FENCE_HALF_WIDTH = 1.55;
 export const FENCE_COLLISION_RADIUS = 1.15;
+export const WORKBENCH_COLLISION_RADIUS = 0.9;
+export const FURNACE_COLLISION_RADIUS = 0.92;
+export const SHELTER_COLLISION_RADIUS = 1.35;
 
 export const PLACEMENT_DISTANCE = 3.8;
 export const MIN_PLACEMENT_DISTANCE = 1.9;
 export const MAX_PLACEMENT_DISTANCE = 5.6;
-export const PLACEMENT_ROTATE_STEP_RAD = Math.PI / 12; // 15 deg per R press / wheel tick
+export const PLACEMENT_ROTATE_STEP_RAD = Math.PI / 12;
 
 // TPS Over-the-Shoulder Camera Geometry (shared between Scene & Engine raycast)
 export const TPS_DESIRED_DIST = 4.0;
@@ -125,18 +527,27 @@ export const TPS_HEIGHT_OFFSET = 0.3;
 export const TPS_CONVERGENCE_DIST = 14.0;
 
 // ============================================================================
-// Night Forest Stalker AI & Escalation
+// Night Forest Stalker AI & Telegraph Escalation
 // ============================================================================
-export const MONSTER_BASE_HP = 48;
-export const MONSTER_HP_PER_NIGHT = 10;
+export const MONSTER_BASE_HP = 52;
+export const MONSTER_HP_PER_NIGHT = 12;
 export const MONSTER_BASE_SPEED = 3.45;
 export const MONSTER_SPEED_PER_NIGHT = 0.22;
 export const MONSTER_MAX_SPEED = 5.2;
-export const MONSTER_BASE_DAMAGE = 11;
+export const MONSTER_BASE_DAMAGE = 13;
 export const MONSTER_DAMAGE_PER_NIGHT = 2;
 export const MONSTER_FENCE_DAMAGE = 16;
-export const MONSTER_ATTACK_RANGE = 1.9;
-export const MONSTER_ATTACK_COOLDOWN = 1.35;
+export const MONSTER_ATTACK_RANGE = 2.05;
+export const MONSTER_WINDUP_MIN = 0.52;
+export const MONSTER_WINDUP_MAX = 0.64;
+export const FROST_WOLF_SPEED_MULT = 1.28;
+export const FROST_WOLF_HP_MULT = 0.92;
+export const FROST_WOLF_DAMAGE_BONUS = 2;
+export const FROST_WOLF_WINDUP_MIN = 0.48;
+export const FROST_WOLF_WINDUP_MAX = 0.56;
+export const MONSTER_STRIKE_DURATION = 0.16;
+export const MONSTER_RECOVER_DURATION = 0.45;
+export const MONSTER_ATTACK_COOLDOWN = 0.9;
 export const MONSTER_DETECT_RADIUS = 30;
 export const MONSTER_SPAWN_INTERVAL = 11;
 
@@ -151,7 +562,109 @@ export const DEFAULT_SETTINGS: SurvivalSettings = {
   mouseSensitivity: 0.0022,
   muted: false,
   volume: 0.75,
+  graphicsQuality: "medium",
+  cameraShake: true,
+  autoQualityFallback: true,
+  showPerfOverlay: false,
 };
+
+// ============================================================================
+// Graphics Quality Presets (Half-Res Bloom + DPR Guard + Grass Fade Culling)
+// ============================================================================
+
+export interface GraphicsPresetConfig {
+  label: string;
+  summary: string;
+  maxPixelRatio: number;
+  shadowsEnabled: boolean;
+  shadowMapSize: number;
+  bloomEnabled: boolean;
+  bloomStrength: number;
+  bloomRadius: number;
+  bloomThreshold: number;
+  particleScale: number;
+  dustCount: number;
+  foliageCardsPerTree: number;
+  grassBlades: number;
+  grassFadeStart: number;
+  grassFadeEnd: number;
+  floraScale: number;
+}
+
+export const GRAPHICS_PRESETS: Readonly<
+  Record<GraphicsQuality, GraphicsPresetConfig>
+> = {
+  low: {
+    label: "Thấp",
+    summary: "DPR 1.0 · Tắt bóng & Bloom · 2.000 cỏ (20m)",
+    maxPixelRatio: 1.0,
+    shadowsEnabled: false,
+    shadowMapSize: 512,
+    bloomEnabled: false,
+    bloomStrength: 0,
+    bloomRadius: 0,
+    bloomThreshold: 1.5,
+    particleScale: 0.4,
+    dustCount: 28,
+    foliageCardsPerTree: 85,
+    grassBlades: 2000,
+    grassFadeStart: 14.0,
+    grassFadeEnd: 20.0,
+    floraScale: 0.4,
+  },
+  medium: {
+    label: "Vừa",
+    summary: "DPR 1.35 · Bóng 1024 · Half-res Bloom · 5.500 cỏ (22m)",
+    maxPixelRatio: 1.35,
+    shadowsEnabled: true,
+    shadowMapSize: 1024,
+    bloomEnabled: true,
+    bloomStrength: 0.28,
+    bloomRadius: 0.42,
+    bloomThreshold: 1.12,
+    particleScale: 0.72,
+    dustCount: 68,
+    foliageCardsPerTree: 145,
+    grassBlades: 5500,
+    grassFadeStart: 16.0,
+    grassFadeEnd: 22.0,
+    floraScale: 0.75,
+  },
+  high: {
+    label: "Cao",
+    summary: "DPR 1.75 · Bóng 2048 · Half-res Bloom · 11.000 cỏ (24m)",
+    maxPixelRatio: 1.75,
+    shadowsEnabled: true,
+    shadowMapSize: 2048,
+    bloomEnabled: true,
+    bloomStrength: 0.4,
+    bloomRadius: 0.48,
+    bloomThreshold: 1.08,
+    particleScale: 1.0,
+    dustCount: 118,
+    foliageCardsPerTree: 220,
+    grassBlades: 11000,
+    grassFadeStart: 18.0,
+    grassFadeEnd: 24.0,
+    floraScale: 1.0,
+  },
+};
+
+export const MAX_DYNAMIC_POINT_LIGHTS = 4;
+
+export const ENABLE_EXTERNAL_ASSETS = false;
+
+export const ASSET_TARGET_HEIGHTS = {
+  pineTree: 8.8,
+  rock: 0.72,
+  berryBush: 1.02,
+  campfire: 0.85,
+  fence: 2.25,
+  survivor: 1.76,
+  stalker: 2.08,
+} as const;
+
+export const FENCE_TARGET_WIDTH = FENCE_HALF_WIDTH * 2;
 
 export const NEUTRAL_INPUT: SurvivalInput = {
   moveForward: 0,
@@ -159,10 +672,15 @@ export const NEUTRAL_INPUT: SurvivalInput = {
   sprint: false,
   jump: false,
   primaryAction: false,
+  primaryHeld: false,
+  primaryReleased: false,
+  secondaryHeld: false,
   cancelBlueprint: false,
   interact: false,
   eatBerry: false,
   toggleTorch: false,
+  selectSlot: null,
   rotateBlueprintRad: 0,
   cameraMode: "FPS",
+  tpsCamDist: TPS_DESIRED_DIST,
 };

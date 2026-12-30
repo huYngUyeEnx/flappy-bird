@@ -40,3 +40,12 @@
   - Gọi `e.preventDefault()` cho phím điều hướng/`Space` khi đang chơi; chặn `e.repeat` với thao tác một lần (đấm, đá, hard drop, nhảy).
   - Xóa sạch tập phím đang giữ khi `window.blur` để không kẹt nút di chuyển.
   - Mọi `<button>` trong màn chơi đều có `onMouseDown={(e) => e.preventDefault()}`.
+
+## 5. Tiêu chuẩn Đồ họa 3D — Thuần Mesh Toán Học & GLSL Shader
+- **Cấm dựng hình khối nguyên thủy thô:** Không dùng hình nón chồng làm cây, không ghép khối cầu bóng làm bụi cây/đá, không dùng vật liệu bệt cùng sương mù một màu. Mặc định dựng đẹp ngay bằng TypeScript + GLSL, không phụ thuộc hay chờ file `.glb`/`.hdr` ngoài.
+- **Tách riêng module hình học & shader trong `scene/`:**
+  - `scene/shaders/`: Hệ chiếu sáng nghệ thuật thống nhất (`sunlit(paint, light)` với bóng đổ sắc mát thay vì đen/nâu bùn, `hash21`/`noise2`/`fbm2`, Triplanar, Fresnel rim, height fog khớp đường chân trời).
+  - **Cây & Bụi lá:** Cấm render lõi cầu/ellipsoid đặc lộ bên trong; dựng thân uốn cong/nhánh bằng toán học và rải 2 lớp thẻ cụm lá alpha-cutout (`InstancedMesh`, atlas `CanvasTexture` phủ 70–80%, radial canopy normals + gió rung).
+  - **Đá & Địa hình:** Gọt mặt đa diện + displace + vân Voronoi dịu + rêu/đất hòa trộn bằng fBM mượt (cấm đường cắt phẳng). Cỏ 3D cong bậc 2 rải theo xoắn Phyllotaxis tạo thảm liền mạch.
+  - **Bầu trời & Hạt GPU:** Sky dome shader có mây fBM, mặt trời/trăng/sao; hạt VFX dùng GPU shader bo tròn mềm (cấm `PointsMaterial` vuông thô) kèm fade gần camera.
+- **Hiệu năng & Bóng đổ:** Tối đa **1 `DirectionalLight`** đổ bóng mềm (`PCFSoftShadowMap`), **cấm `castShadow = true` trên mọi `PointLight`**; ánh sáng lửa/đuốc truyền qua uniform shader hoặc `PointLight` không shadow; Bloom hậu kỳ đặt `threshold > 1.0` chỉ kích hoạt trên nguồn sáng HDR.

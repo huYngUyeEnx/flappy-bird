@@ -1,42 +1,123 @@
 export type CameraMode = "FPS" | "TPS";
 
-export type GamePhase = "TITLE" | "PLAYING" | "GAME_OVER";
+export type GraphicsQuality = "low" | "medium" | "high";
 
-export type CraftRecipeId = "CAMPFIRE" | "TORCH" | "FENCE";
+export interface AssetLoadStatus {
+  loaded: number;
+  total: number;
+  ready: boolean;
+  usedExternalCount: number;
+  hasHdri: boolean;
+}
 
-export type PlacementKind = "CAMPFIRE" | "FENCE";
+export type GamePhase = "TITLE" | "PLAYING" | "VICTORY" | "GAME_OVER";
 
-export type DropKind = "WOOD" | "STONE" | "BERRY";
+export type CraftTab = "FIELD" | "WORKBENCH" | "FURNACE" | "TIER2";
+
+export type CraftRecipeId =
+  | "CAMPFIRE"
+  | "COOK_MEAT"
+  | "ROAST_BERRY"
+  | "WORKBENCH"
+  | "FENCE"
+  | "TORCH"
+  | "BANDAGE"
+  | "STONE_PICKAXE"
+  | "WOOD_SPEAR"
+  | "WOOD_SHIELD"
+  | "SPIKE_TRAP"
+  | "SHELTER"
+  | "FURNACE"
+  | "FUR_COAT"
+  | "IRON_INGOT"
+  | "IRON_AXE"
+  | "IRON_PICKAXE"
+  | "IRON_SHIELD"
+  | "STONE_WALL"
+  | "IRON_LANTERN";
+
+export type PlacementKind =
+  | "CAMPFIRE"
+  | "FENCE"
+  | "WORKBENCH"
+  | "FURNACE"
+  | "SPIKE_TRAP"
+  | "SHELTER"
+  | "STONE_WALL";
+
+export type DropKind =
+  | "WOOD"
+  | "STONE"
+  | "BERRY"
+  | "FIBER"
+  | "IRON_ORE"
+  | "HIDE"
+  | "RAW_MEAT"
+  | "FROST_CRYSTAL";
+
+export type MonsterKind = "STALKER" | "FROST_WOLF";
+
+export type BeaconStatus = "UNLIT" | "DEFENDING" | "LIT";
+
+export type ToolTier = "none" | "stone" | "iron";
+export type SpearTier = "none" | "wood";
+export type ShieldTier = "none" | "wood" | "iron";
+export type LightGearTier = "none" | "torch" | "lantern";
+
+export type HotbarSlot = 1 | 2 | 3 | 4 | 5 | 6;
+
+export type TreeKind =
+  | "sapling_short"
+  | "pine_tall"
+  | "broadleaf_round"
+  | "oak_wide"
+  | "ancient_giant";
 
 export type MonsterAIState =
   | "PATROL"
   | "CHASE"
   | "FLEE_LIGHT"
   | "ATTACK_PLAYER"
-  | "ATTACK_FENCE";
+  | "ATTACK_FENCE"
+  | "STAGGERED";
+
+export type MonsterAttackPhase = "IDLE" | "WINDUP" | "STRIKE" | "RECOVER";
 
 export interface TreeNode {
   id: string;
   instanceIndex: number;
+  kind: TreeKind;
   x: number;
   y: number;
   z: number;
+  height: number;
   trunkRadius: number;
   scale: number;
   yaw: number;
+  leanX: number;
+  leanZ: number;
+  seedOffset: number;
   hp: number;
   maxHp: number;
+  woodYield: number;
+  fallReachFactor: number;
   alive: boolean;
 }
 
 export interface FallingTreeAnim {
   id: string;
+  kind: TreeKind;
   x: number;
   y: number;
   z: number;
+  height: number;
   trunkRadius: number;
   scale: number;
   yaw: number;
+  leanX: number;
+  leanZ: number;
+  woodYield: number;
+  fallReachFactor: number;
   fallDirX: number;
   fallDirZ: number;
   timer: number;
@@ -64,6 +145,53 @@ export interface BerryBushNode {
   regrowTimer: number;
 }
 
+export interface FiberNode {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  yaw: number;
+  harvested: boolean;
+  regrowTimer: number;
+}
+
+export interface IronVeinNode {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  depleted: boolean;
+  regrowTimer: number;
+}
+
+export interface FrostCrystalNode {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  yaw: number;
+  harvested: boolean;
+  regrowTimer: number;
+}
+
+export interface BeaconState {
+  x: number;
+  y: number;
+  z: number;
+  status: BeaconStatus;
+  depositedIngots: number;
+  depositedCrystals: number;
+  defenseTimer: number;
+  defenseDuration: number;
+  waveSpawnTimer: number;
+}
+
 export interface WorldDrop {
   id: string;
   kind: DropKind;
@@ -86,13 +214,14 @@ export interface StructureEntity {
   yaw: number;
   hp: number;
   maxHp: number;
-  /** Remaining burn fuel in seconds (CAMPFIRE only; 0 for FENCE) */
+  /** Remaining burn fuel in seconds (CAMPFIRE / FURNACE; 0 for others) */
   fuel: number;
   maxFuel: number;
 }
 
 export interface MonsterEntity {
   id: string;
+  kind: MonsterKind;
   x: number;
   y: number;
   z: number;
@@ -104,6 +233,12 @@ export interface MonsterEntity {
   speed: number;
   damage: number;
   aiState: MonsterAIState;
+  attackPhase: MonsterAttackPhase;
+  attackPhaseTimer: number;
+  attackStrikeDealt: boolean;
+  staggerTimer: number;
+  slowTimer: number;
+  trapTickAccum: number;
   targetFenceId: string | null;
   attackCooldown: number;
   attackAnimTimer: number;
@@ -131,20 +266,53 @@ export interface PlayerState {
   maxStamina: number;
   warmth: number;
   maxWarmth: number;
+  // Core & Phase 3A Resources
   wood: number;
   stone: number;
   berries: number;
+  fiber: number;
+  ironOre: number;
+  ironIngot: number;
+  hide: number;
+  rawMeat: number;
+  cookedMeat: number;
+  roastedBerries: number;
+  bandages: number;
+  frostCrystal: number;
+  // Tools, Armor & Lighting Gear
+  axeTier: "stone" | "iron";
+  pickaxeTier: ToolTier;
+  spearTier: SpearTier;
+  shieldTier: ShieldTier;
+  lightGear: LightGearTier;
+  hasFurCoat: boolean;
   hasTorch: boolean;
   torchLit: boolean;
+  activeSlot: HotbarSlot;
+  quickBuildKind: PlacementKind;
+  // Combat, Block/Parry & Heavy Attack State
   swingTimer: number;
   swingDuration: number;
   swingHitApplied: boolean;
+  swingIsHeavy: boolean;
+  swingWeapon: "AXE" | "PICKAXE" | "SPEAR";
+  swingBufferTimer: number;
+  swingBufferHeavy: boolean;
+  chargeTime: number;
+  isBlocking: boolean;
+  blockHeldTime: number;
+  parryBonusTimer: number;
+  parryFlashTimer: number;
   interactCooldown: number;
   stepAccum: number;
   hurtFlashTimer: number;
   isMoving: boolean;
   isSprinting: boolean;
   nearCampfire: boolean;
+  nearShelter: boolean;
+  nearFurnaceHeat: boolean;
+  inSnowZone: boolean;
+  isFrostbitten: boolean;
 }
 
 export interface BlueprintPreview {
@@ -161,9 +329,14 @@ export interface CrosshairPrompt {
   kind:
     | "TREE"
     | "ROCK"
+    | "IRON_VEIN"
+    | "FROST_CRYSTAL"
+    | "BEACON"
+    | "FIBER"
     | "BERRY"
     | "DROP"
     | "CAMPFIRE"
+    | "SHELTER"
     | "MONSTER"
     | "BLUEPRINT"
     | null;
@@ -177,34 +350,95 @@ export interface SurvivalInput {
   moveRight: -1 | 0 | 1;
   sprint: boolean;
   jump: boolean;
+  /** Instant primary trigger (blueprint placement, consumable, quick-build) */
   primaryAction: boolean;
+  /** Continuous LMB held state (drives Heavy Attack charge >= 0.35s) */
+  primaryHeld: boolean;
+  /** Fires on LMB release (decides Light vs Heavy attack) */
+  primaryReleased: boolean;
+  /** Continuous RMB held state (Block & Timed Parry when no blueprint active) */
+  secondaryHeld: boolean;
+  /** Instant RMB press (cancels blueprint if active) */
   cancelBlueprint: boolean;
   interact: boolean;
   eatBerry: boolean;
   toggleTorch: boolean;
+  selectSlot: HotbarSlot | null;
   rotateBlueprintRad: number;
   cameraMode: CameraMode;
+  tpsCamDist: number;
 }
 
 export type SurvivalEvent =
-  | { type: "CHOP"; x: number; y: number; z: number }
+  | { type: "CHOP"; x: number; y: number; z: number; heavy?: boolean }
+  | { type: "MINE"; x: number; y: number; z: number; effective: boolean }
   | { type: "TREE_FALL"; treeId: string; x: number; y: number; z: number }
   | { type: "PICKUP"; kind: DropKind; amount: number }
-  | { type: "BUILD"; kind: PlacementKind; id: string; x: number; y: number; z: number }
+  | {
+      type: "BUILD";
+      kind: PlacementKind;
+      id: string;
+      x: number;
+      y: number;
+      z: number;
+    }
+  | { type: "CRAFT"; recipeId: CraftRecipeId; name: string }
   | { type: "REFUEL"; structureId: string }
-  | { type: "EAT_BERRY"; healed: number }
-  | { type: "TOGGLE_TORCH"; lit: boolean }
-  | { type: "PLAYER_SWING" }
-  | { type: "MONSTER_HIT"; monsterId: string; x: number; y: number; z: number }
+  | { type: "EAT_BERRY"; healed: number; warmthGain: number; itemLabel: string }
+  | { type: "SLEEP_TO_DAWN"; nightsSurvived: number; isNewRecord: boolean }
+  | { type: "TOGGLE_TORCH"; lit: boolean; isLantern: boolean }
+  | { type: "PLAYER_SWING"; heavy: boolean; weapon: "AXE" | "PICKAXE" | "SPEAR" }
+  | {
+      type: "PARRY";
+      x: number;
+      y: number;
+      z: number;
+      hasShield: boolean;
+      monsterId: string;
+    }
+  | {
+      type: "BLOCK_HIT";
+      damage: number;
+      x: number;
+      y: number;
+      z: number;
+      hasShield: boolean;
+    }
+  | {
+      type: "MONSTER_WINDUP";
+      monsterId: string;
+      x: number;
+      y: number;
+      z: number;
+    }
+  | {
+      type: "MONSTER_HIT";
+      monsterId: string;
+      x: number;
+      y: number;
+      z: number;
+      heavy: boolean;
+      riposte: boolean;
+    }
   | { type: "MONSTER_DEAD"; monsterId: string; x: number; y: number; z: number }
   | { type: "MONSTER_GROWL"; dist: number }
   | { type: "PLAYER_HURT"; damage: number; cause: "MONSTER" | "COLD" }
   | { type: "FENCE_HIT"; structureId: string; x: number; y: number; z: number }
   | { type: "FENCE_BROKEN"; structureId: string }
+  | { type: "TRAP_TRIGGER"; x: number; y: number; z: number }
   | { type: "FOOTSTEP"; sprint: boolean }
   | { type: "NIGHT_START"; nightNumber: number }
   | { type: "DAWN_SURVIVED"; nightsSurvived: number; isNewRecord: boolean }
   | { type: "NEW_RECORD"; bestNights: number }
+  | {
+      type: "BEACON_DEPOSIT";
+      ingotsAdded: number;
+      crystalsAdded: number;
+      depositedIngots: number;
+      depositedCrystals: number;
+    }
+  | { type: "BEACON_IGNITE"; x: number; y: number; z: number }
+  | { type: "VICTORY"; nightsSurvived: number; monstersSlain: number }
   | { type: "GAME_OVER"; nightsSurvived: number; cause: "MONSTER" | "COLD" };
 
 export interface WorldState {
@@ -215,13 +449,20 @@ export interface WorldState {
   dayNumber: number;
   nightsSurvived: number;
   bestNights: number;
+  monstersSlain: number;
+  endlessMode: boolean;
   isNight: boolean;
   gameOverCause: "MONSTER" | "COLD" | null;
+  hitstopTimer: number;
   player: PlayerState;
+  beacon: BeaconState;
   trees: TreeNode[];
   fallingTrees: FallingTreeAnim[];
   rocks: RockNode[];
   berryBushes: BerryBushNode[];
+  fibers: FiberNode[];
+  ironVeins: IronVeinNode[];
+  frostCrystals: FrostCrystalNode[];
   drops: WorldDrop[];
   structures: StructureEntity[];
   monsters: MonsterEntity[];
@@ -229,8 +470,8 @@ export interface WorldState {
   blueprintYaw: number;
   blueprintPreview: BlueprintPreview | null;
   crosshairPrompt: CrosshairPrompt | null;
-  tpsCamDist: number;
   monsterSpawnTimer: number;
+  snowMonsterSpawnTimer: number;
   rngState: number;
   nextEntitySeq: number;
 }
@@ -245,15 +486,46 @@ export interface SurvivalSettings {
   mouseSensitivity: number;
   muted: boolean;
   volume: number;
+  graphicsQuality: GraphicsQuality;
+  cameraShake: boolean;
+  autoQualityFallback: boolean;
+  showPerfOverlay: boolean;
+}
+
+export interface PerfMetrics {
+  fps: number;
+  drawCalls: number;
+  triangles: number;
+  quality: GraphicsQuality;
+}
+
+export interface RecipeCosts {
+  wood?: number;
+  stone?: number;
+  fiber?: number;
+  ironOre?: number;
+  ironIngot?: number;
+  hide?: number;
+  rawMeat?: number;
+  berries?: number;
 }
 
 export interface CraftRecipeSpec {
   id: CraftRecipeId;
+  tab: CraftTab;
   name: string;
   description: string;
-  woodCost: number;
-  stoneCost: number;
+  costs: RecipeCosts;
+  requiresStation: "NONE" | "CAMPFIRE" | "WORKBENCH" | "FURNACE";
+  placementKind?: PlacementKind;
   isPlacement: boolean;
+}
+
+export interface NearbyStationsState {
+  nearLitCampfire: boolean;
+  nearWorkbench: boolean;
+  nearFurnace: boolean;
+  nearShelter: boolean;
 }
 
 export interface HudSnapshot {
@@ -262,6 +534,8 @@ export interface HudSnapshot {
   dayNumber: number;
   nightsSurvived: number;
   bestNights: number;
+  monstersSlain: number;
+  endlessMode: boolean;
   isNight: boolean;
   secondsToPhaseFlip: number;
   gameOverCause: "MONSTER" | "COLD" | null;
@@ -271,12 +545,48 @@ export interface HudSnapshot {
   maxStamina: number;
   warmth: number;
   maxWarmth: number;
+  // Resources
   wood: number;
   stone: number;
   berries: number;
+  fiber: number;
+  ironOre: number;
+  ironIngot: number;
+  hide: number;
+  rawMeat: number;
+  cookedMeat: number;
+  roastedBerries: number;
+  bandages: number;
+  frostCrystal: number;
+  // Gear & Hotbar
+  axeTier: "stone" | "iron";
+  pickaxeTier: ToolTier;
+  spearTier: SpearTier;
+  shieldTier: ShieldTier;
+  lightGear: LightGearTier;
+  hasFurCoat: boolean;
   hasTorch: boolean;
   torchLit: boolean;
+  activeSlot: HotbarSlot;
+  quickBuildKind: PlacementKind;
+  // Combat Feedback
+  isBlocking: boolean;
+  chargeRatio: number;
+  parryBonusActive: boolean;
+  parryFlash: boolean;
   nearCampfire: boolean;
+  nearShelter: boolean;
+  nearFurnaceHeat: boolean;
+  inSnowZone: boolean;
+  isFrostbitten: boolean;
+  beaconStatus: BeaconStatus;
+  beaconDefenseTimer: number;
+  beaconDepositedIngots: number;
+  beaconDepositedCrystals: number;
+  beaconRequiredIngots: number;
+  beaconRequiredCrystals: number;
+  beaconDistance: number;
+  nearbyStations: NearbyStationsState;
   hurtFlash: boolean;
   placementMode: PlacementKind | null;
   blueprintValid: boolean;

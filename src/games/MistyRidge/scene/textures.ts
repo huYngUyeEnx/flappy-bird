@@ -119,20 +119,23 @@ export function createWoodLogTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Distant Hanoi urban skyline tower facade textures (diffuse + sparse lit night windows).
+ * Distant Hanoi urban skyline tower facade textures (fine subtle glass mullions +
+ * delicate micro-window night lights — avoids blocky oversized white squares).
  */
 export function createSkylineBuildingTextures(): {
   map: THREE.CanvasTexture;
   emissiveMap: THREE.CanvasTexture;
 } {
-  const [diffCanvas, dCtx] = createCanvas(256, 512);
-  const [emitCanvas, eCtx] = createCanvas(256, 512);
+  const w = 512;
+  const h = 1024;
+  const [diffCanvas, dCtx] = createCanvas(w, h);
+  const [emitCanvas, eCtx] = createCanvas(w, h);
 
-  dCtx.fillStyle = "#2b323d";
-  dCtx.fillRect(0, 0, 256, 512);
+  dCtx.fillStyle = "#334152";
+  dCtx.fillRect(0, 0, w, h);
 
   eCtx.fillStyle = "#000000";
-  eCtx.fillRect(0, 0, 256, 512);
+  eCtx.fillRect(0, 0, w, h);
 
   let seed = 7711;
   const rand = () => {
@@ -140,49 +143,54 @@ export function createSkylineBuildingTextures(): {
     return seed / 4294967296;
   };
 
-  // Architectural floor bands & apartment window grid
-  const cols = 10;
-  const rows = 28;
-  const padX = 12;
-  const padY = 16;
-  const cellW = (256 - padX * 2) / cols;
-  const cellH = (512 - padY * 2) / rows;
+  // Fine modern high-rise curtain-wall grid (20 cols x 64 floors)
+  const cols = 20;
+  const rows = 64;
+  const padX = 16;
+  const padY = 20;
+  const cellW = (w - padX * 2) / cols;
+  const cellH = (h - padY * 2) / rows;
 
   for (let r = 0; r < rows; r++) {
-    // Subtle concrete floor ledge
-    dCtx.fillStyle = "rgba(18, 22, 28, 0.45)";
-    dCtx.fillRect(0, padY + r * cellH - 2, 256, 2);
+    // Crisp thin architectural floor slab line
+    dCtx.fillStyle = "rgba(22, 31, 44, 0.55)";
+    dCtx.fillRect(0, padY + r * cellH - 1, w, 2);
+
+    // Subtle mechanical/refuge floor band every 16 floors
+    if (r % 16 === 0 && r > 0) {
+      dCtx.fillStyle = "rgba(20, 29, 40, 0.8)";
+      dCtx.fillRect(0, padY + r * cellH, w, cellH);
+      continue;
+    }
 
     for (let c = 0; c < cols; c++) {
-      const wx = padX + c * cellW + 3;
-      const wy = padY + r * cellH + 3;
-      const ww = cellW - 6;
-      const wh = cellH - 6;
+      const wx = padX + c * cellW + 5;
+      const wy = padY + r * cellH + 4;
+      const ww = Math.max(4, cellW - 10);
+      const wh = Math.max(4, cellH - 8);
 
-      // Unlit reflective dark glass
-      dCtx.fillStyle = "#1c222c";
+      // Cool reflective daytime glass pane
+      dCtx.fillStyle = rand() < 0.5 ? "#253445" : "#2c3d50";
       dCtx.fillRect(wx, wy, ww, wh);
 
-      // Sparse warm amber & cool white apartment lights (~16% lit for atmospheric misty skyline)
+      // Delicate sparse night apartment pinpricks (~9% warm amber, ~3% cool white)
       const roll = rand();
-      if (roll < 0.11) {
-        eCtx.fillStyle = "#ffd588";
-        eCtx.fillRect(wx, wy, ww, wh);
-        dCtx.fillStyle = "#967e54";
-        dCtx.fillRect(wx, wy, ww, wh);
-      } else if (roll < 0.16) {
-        eCtx.fillStyle = "#d9ecff";
-        eCtx.fillRect(wx, wy, ww, wh);
-        dCtx.fillStyle = "#7a8da3";
-        dCtx.fillRect(wx, wy, ww, wh);
+      if (roll < 0.085) {
+        eCtx.fillStyle = "#ffd38a";
+        eCtx.fillRect(wx + 1, wy + 1, Math.max(3, ww - 2), Math.max(3, wh - 2));
+      } else if (roll < 0.115) {
+        eCtx.fillStyle = "#cfe5ff";
+        eCtx.fillRect(wx + 1, wy + 1, Math.max(3, ww - 2), Math.max(3, wh - 2));
       }
     }
   }
 
   const map = new THREE.CanvasTexture(diffCanvas);
   map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
   const emissiveMap = new THREE.CanvasTexture(emitCanvas);
   emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.anisotropy = 4;
 
   return { map, emissiveMap };
 }
