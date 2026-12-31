@@ -358,6 +358,17 @@ export function createDropMesh(
     ring.rotation.x = Math.PI / 3;
     ring.position.y = 0.34;
     g.add(orb, ring);
+  } else if (kind === "FOREST_FANG") {
+    const fangMat = new THREE.MeshStandardMaterial({
+      color: 0xa7f3d0,
+      emissive: new THREE.Color(0x10b981),
+      emissiveIntensity: 2.35,
+      roughness: 0.2,
+    });
+    const fang = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.48, 5), fangMat);
+    fang.position.y = 0.28;
+    fang.rotation.z = 0.32;
+    g.add(fang);
   } else if (kind === "FROST_CRYSTAL") {
     const shard = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.2, 0),

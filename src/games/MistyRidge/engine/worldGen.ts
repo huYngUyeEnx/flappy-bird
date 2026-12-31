@@ -1,4 +1,7 @@
 import {
+  ALTAR_CLEARING_RADIUS,
+  ALTAR_X,
+  ALTAR_Z,
   CAVE_ENTRANCE_CLEARING_RADIUS,
   CAVE_ENTRANCE_X,
   CAVE_ENTRANCE_Z,
@@ -257,7 +260,7 @@ export function generateWorldNodes(seed: number): GeneratedWorldNodes {
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
 
-      // Keep Summit Beacon clearing & Deep Mine Cave Entrance clearing open!
+      // Keep Summit Beacon, Cave Entrance & Stone Altar clearings open!
       if (Math.hypot(x - SUMMIT_X, z - SUMMIT_Z) < SUMMIT_CLEARING_RADIUS) {
         continue;
       }
@@ -265,6 +268,9 @@ export function generateWorldNodes(seed: number): GeneratedWorldNodes {
         Math.hypot(x - CAVE_ENTRANCE_X, z - CAVE_ENTRANCE_Z) <
         CAVE_ENTRANCE_CLEARING_RADIUS
       ) {
+        continue;
+      }
+      if (Math.hypot(x - ALTAR_X, z - ALTAR_Z) < ALTAR_CLEARING_RADIUS) {
         continue;
       }
 

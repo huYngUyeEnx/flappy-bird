@@ -1,12 +1,15 @@
 import {
+  ALTAR_X,
+  ALTAR_Z,
   BEACON_COLLISION_RADIUS,
   CAMPFIRE_INITIAL_FUEL,
+  CAMPFIRE_MAX_FUEL,
   CAVE_ENTRANCE_X,
   CAVE_ENTRANCE_Z,
-  CAMPFIRE_MAX_FUEL,
   FENCE_MAX_HP,
   FURNACE_MAX_HP,
   MAX_PLACEMENT_DISTANCE,
+  MAX_STRUCTURES,
   MIN_PLACEMENT_DISTANCE,
   PLACEMENT_DISTANCE,
   RECIPES,
@@ -193,6 +196,9 @@ export function computeBlueprintPreview(
   if (!hasEnoughResources(p, recipe.costs)) {
     valid = false;
     reason = "Thiếu tài nguyên";
+  } else if (state.structures.length >= MAX_STRUCTURES) {
+    valid = false;
+    reason = `Đã đạt giới hạn căn cứ (${MAX_STRUCTURES} công trình)`;
   } else if (Math.hypot(bx, bz) > WORLD_RADIUS - 3.5) {
     valid = false;
     reason = "Quá sát mép bờ vực";
@@ -208,6 +214,9 @@ export function computeBlueprintPreview(
   } else if (Math.hypot(bx - CAVE_ENTRANCE_X, bz - CAVE_ENTRANCE_Z) < 4.5) {
     valid = false;
     reason = "Quá gần Cửa Hang";
+  } else if (Math.hypot(bx - ALTAR_X, bz - ALTAR_Z) < 3.6) {
+    valid = false;
+    reason = "Quá gần Bàn Tế Đá";
   }
 
   if (valid) {

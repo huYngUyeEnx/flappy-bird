@@ -1,4 +1,6 @@
 import {
+  ALTAR_X,
+  ALTAR_Z,
   AXE_HIT_TIME,
   AXE_SWING_DURATION,
   BANDAGE_HEAL_AMOUNT,
@@ -7,6 +9,7 @@ import {
   BEACON_REQUIRED_CRYSTALS,
   BEACON_REQUIRED_INGOTS,
   BERRY_HEAL_AMOUNT,
+  BOSS_HUD_RANGE,
   CAMPFIRE_WARMTH_RADIUS,
   CAVE_ENTRANCE_X,
   CAVE_ENTRANCE_Z,
@@ -17,15 +20,22 @@ import {
   COOKED_MEAT_WARMTH_GAIN,
   DAY_CYCLE_SECONDS,
   DAY_DURATION_SECONDS,
+  FOOD_BUFF_SPECS,
   FURNACE_WARMTH_RADIUS,
   FUR_COAT_WARMTH_REDUCTION,
   HEAVY_CHARGE_THRESHOLD,
   HYPOTHERMIA_HP_DRAIN,
   IRON_VEIN_MAX_HP,
+  MAX_FOOD_BUFF_SLOTS,
   MAX_HP,
   MAX_STAMINA,
+  MAX_STRUCTURES,
   MAX_WARMTH,
   RECIPES,
+  RESTED_BUILDUP_SECONDS,
+  RESTED_COMFORT_RADIUS,
+  RESTED_DURATION_SECONDS,
+  RESTED_WARMTH_REDUCTION,
   ROASTED_BERRY_HEAL_AMOUNT,
   ROASTED_BERRY_WARMTH_GAIN,
   SHELTER_WARMTH_RADIUS,
@@ -45,10 +55,13 @@ import {
   WORLD_SEED,
 } from "../constants";
 import type {
+  BossHudInfo,
   CameraMode,
   CraftRecipeId,
+  FoodBuffKind,
   HudSnapshot,
   PlacementKind,
+  PlayerState,
   SimulationResult,
   SurvivalEvent,
   SurvivalInput,
@@ -73,11 +86,29 @@ import {
   computeBlueprintPreview,
   placeActiveBlueprint,
 } from "./placement";
+import {
+  deserializeWorldState as deserializeRawWorldState,
+  extractSaveSummary,
+  serializeWorldState,
+} from "./saveSystem";
 import { resolveCrosshairPrompt, resolveInteractAction } from "./targeting";
 import { generateWorldNodes, getGroundHeight } from "./worldGen";
 
 export { canAffordRecipe, cancelPlacementMode } from "./placement";
 export { checkRecipeAvailability, getNearbyStations } from "./crafting";
+export { extractSaveSummary, serializeWorldState };
+export type { SerializedWorldSaveV1 } from "./saveSystem";
+
+export function deserializeWorldState(
+  raw: unknown,
+  fallbackBestNights = 0
+): WorldState | null {
+  return deserializeRawWorldState(
+    raw,
+    fallbackBestNights,
+    createInitialWorldState
+  );
+}
 
 // ============================================================================
 // Initial State & Lightweight HUD Snapshot
@@ -152,6 +183,10 @@ export function createInitialWorldState(
       bandages: 0,
       frostCrystal: 0,
       ancientCore: 0,
+      hasForestFang: false,
+      foodBuffs: [],
+      restedTimer: 0,
+      restedBuildUp: 0,
       axeTier: "stone",
       pickaxeTier: "none",
       spearTier: "none",
@@ -208,6 +243,10 @@ export function createInitialWorldState(
     caveIronVeins,
     caveCoalVeins,
     cavePillars,
+    bossesDefeated: {
+      alphaStalker: false,
+      caveBrute: false,
+    },
     caveBruteRespawnDay: null,
     drops: [],
     structures: [],
@@ -298,11 +337,33 @@ export function createHudSnapshot(state: WorldState): HudSnapshot {
   const nearbyStations = getNearbyStations(state);
 
   let brute: { hp: number; maxHp: number; broken: boolean } | null = null;
+  let activeBossHud: BossHudInfo | null = null;
+  let closestBossDist = BOSS_HUD_RANGE;
+
   for (let i = 0; i < state.monsters.length; i++) {
     const m = state.monsters[i];
     if (m.kind === "CAVE_BRUTE") {
       brute = { hp: m.hp, maxHp: m.maxHp, broken: m.armorBrokenTimer > 0 };
-      break;
+    }
+    if (m.isBoss && m.zone === state.activeZone) {
+      const dist = Math.hypot(m.x - p.x, m.z - p.z);
+      if (dist <= closestBossDist) {
+        closestBossDist = dist;
+        activeBossHud = {
+          id: m.id,
+          kind: m.kind,
+          name:
+            m.kind === "CAVE_BRUTE" ? "Khổng Lồ Đá" : "Lãnh Chúa Sương Mù",
+          hp: m.hp,
+          maxHp: m.maxHp,
+          phase: m.bossPhase,
+          armored: m.armored,
+          armorBroken: m.armorBrokenTimer > 0,
+          windingUp: m.attackPhase === "WINDUP",
+          attackPattern: m.attackPattern,
+          distance: Math.round(dist),
+        };
+      }
     }
   }
 
@@ -338,6 +399,12 @@ export function createHudSnapshot(state: WorldState): HudSnapshot {
     bandages: p.bandages,
     frostCrystal: p.frostCrystal,
     ancientCore: p.ancientCore,
+    hasForestFang: p.hasForestFang,
+    foodBuffs: p.foodBuffs.map((fb) => ({ ...fb })),
+    restedTimer: p.restedTimer,
+    restedBuildUp: p.restedBuildUp,
+    structureCount: state.structures.length,
+    maxStructures: MAX_STRUCTURES,
     axeTier: p.axeTier,
     pickaxeTier: p.pickaxeTier,
     spearTier: p.spearTier,
@@ -378,6 +445,17 @@ export function createHudSnapshot(state: WorldState): HudSnapshot {
       state.activeZone === "SURFACE"
         ? Math.round(Math.hypot(p.x - CAVE_ENTRANCE_X, p.z - CAVE_ENTRANCE_Z))
         : 0,
+    altarDistance:
+      state.activeZone === "SURFACE"
+        ? Math.round(Math.hypot(p.x - ALTAR_X, p.z - ALTAR_Z))
+        : Math.round(
+            Math.hypot(
+              state.savedSurfacePose.x - ALTAR_X,
+              state.savedSurfacePose.z - ALTAR_Z
+            )
+          ),
+    alphaBossDefeated: state.bossesDefeated.alphaStalker,
+    activeBossHud,
     caveBruteAlive: brute !== null,
     caveBruteHp: brute?.hp ?? 0,
     caveBruteMaxHp: brute?.maxHp ?? 0,
@@ -433,6 +511,62 @@ export function triggerCraftOrBlueprint(
   return { state, events: res.events };
 }
 
+function recalcPlayerFoodStatCaps(p: PlayerState): void {
+  let bonusHp = 0;
+  let bonusStam = 0;
+  for (let i = 0; i < p.foodBuffs.length; i++) {
+    bonusHp += p.foodBuffs[i].bonusMaxHp;
+    bonusStam += p.foodBuffs[i].bonusMaxStamina;
+  }
+  p.maxHp = MAX_HP + bonusHp;
+  p.maxStamina = MAX_STAMINA + bonusStam;
+  if (p.hp > p.maxHp) p.hp = p.maxHp;
+  if (p.stamina > p.maxStamina) p.stamina = p.maxStamina;
+}
+
+function applyFoodBuff(p: PlayerState, kind: FoodBuffKind): void {
+  const spec = FOOD_BUFF_SPECS[kind];
+  const existingIdx = p.foodBuffs.findIndex((fb) => fb.kind === kind);
+  if (existingIdx !== -1) {
+    p.foodBuffs[existingIdx] = {
+      kind: spec.kind,
+      label: spec.label,
+      remaining: spec.duration,
+      duration: spec.duration,
+      bonusMaxHp: spec.bonusMaxHp,
+      bonusMaxStamina: spec.bonusMaxStamina,
+      hpRegenPerSec: spec.hpRegenPerSec,
+    };
+  } else {
+    if (p.foodBuffs.length >= MAX_FOOD_BUFF_SLOTS) {
+      // Replace slot with smallest remaining duration
+      let minIdx = 0;
+      for (let i = 1; i < p.foodBuffs.length; i++) {
+        if (p.foodBuffs[i].remaining < p.foodBuffs[minIdx].remaining) {
+          minIdx = i;
+        }
+      }
+      p.foodBuffs.splice(minIdx, 1);
+    }
+    p.foodBuffs.push({
+      kind: spec.kind,
+      label: spec.label,
+      remaining: spec.duration,
+      duration: spec.duration,
+      bonusMaxHp: spec.bonusMaxHp,
+      bonusMaxStamina: spec.bonusMaxStamina,
+      hpRegenPerSec: spec.hpRegenPerSec,
+    });
+  }
+  recalcPlayerFoodStatCaps(p);
+}
+
+function canBenefitFromFoodBuff(p: PlayerState, kind: FoodBuffKind): boolean {
+  const existing = p.foodBuffs.find((fb) => fb.kind === kind);
+  if (!existing) return true;
+  return existing.remaining < existing.duration * 0.75;
+}
+
 function consumeBestHealingItem(
   state: WorldState,
   events: SurvivalEvent[]
@@ -441,8 +575,13 @@ function consumeBestHealingItem(
   const needsHp = p.hp < p.maxHp - 0.5;
   const needsWarmth = p.warmth < p.maxWarmth - 5;
 
-  if (p.cookedMeat > 0 && (needsHp || needsWarmth)) {
+  // Valheim Lite: Prioritize cooked foods when player needs HP/Warmth OR an active Food Buff slot!
+  if (
+    p.cookedMeat > 0 &&
+    (needsHp || needsWarmth || canBenefitFromFoodBuff(p, "COOKED_MEAT"))
+  ) {
     p.cookedMeat -= 1;
+    applyFoodBuff(p, "COOKED_MEAT");
     const prevHp = p.hp;
     const prevW = p.warmth;
     p.hp = Math.min(p.maxHp, p.hp + COOKED_MEAT_HEAL_AMOUNT);
@@ -451,7 +590,25 @@ function consumeBestHealingItem(
       type: "EAT_BERRY",
       healed: Math.round(p.hp - prevHp),
       warmthGain: Math.round(p.warmth - prevW),
-      itemLabel: "Thịt chín",
+      itemLabel: "Thịt chín (+45 MaxHP · 240s)",
+    });
+    return true;
+  }
+  if (
+    p.roastedBerries > 0 &&
+    (needsHp || needsWarmth || canBenefitFromFoodBuff(p, "ROASTED_BERRY"))
+  ) {
+    p.roastedBerries -= 1;
+    applyFoodBuff(p, "ROASTED_BERRY");
+    const prevHp = p.hp;
+    const prevW = p.warmth;
+    p.hp = Math.min(p.maxHp, p.hp + ROASTED_BERRY_HEAL_AMOUNT);
+    p.warmth = Math.min(p.maxWarmth, p.warmth + ROASTED_BERRY_WARMTH_GAIN);
+    events.push({
+      type: "EAT_BERRY",
+      healed: Math.round(p.hp - prevHp),
+      warmthGain: Math.round(p.warmth - prevW),
+      itemLabel: "Quả nướng (+28 MaxHP · 210s)",
     });
     return true;
   }
@@ -467,33 +624,93 @@ function consumeBestHealingItem(
     });
     return true;
   }
-  if (p.roastedBerries > 0 && (needsHp || needsWarmth)) {
-    p.roastedBerries -= 1;
-    const prevHp = p.hp;
-    const prevW = p.warmth;
-    p.hp = Math.min(p.maxHp, p.hp + ROASTED_BERRY_HEAL_AMOUNT);
-    p.warmth = Math.min(p.maxWarmth, p.warmth + ROASTED_BERRY_WARMTH_GAIN);
-    events.push({
-      type: "EAT_BERRY",
-      healed: Math.round(p.hp - prevHp),
-      warmthGain: Math.round(p.warmth - prevW),
-      itemLabel: "Quả nướng",
-    });
-    return true;
-  }
-  if (p.berries > 0 && needsHp) {
+  if (p.berries > 0 && (needsHp || canBenefitFromFoodBuff(p, "BERRY"))) {
     p.berries -= 1;
+    applyFoodBuff(p, "BERRY");
     const prevHp = p.hp;
     p.hp = Math.min(p.maxHp, p.hp + BERRY_HEAL_AMOUNT);
     events.push({
       type: "EAT_BERRY",
       healed: Math.round(p.hp - prevHp),
       warmthGain: 0,
-      itemLabel: "Quả mọng",
+      itemLabel: "Quả mọng (+15 MaxHP · 180s)",
     });
     return true;
   }
   return false;
+}
+
+function stepFoodAndRestedBuffs(
+  state: WorldState,
+  dt: number,
+  events: SurvivalEvent[]
+): void {
+  const p = state.player;
+
+  // 1. Tick active Food Buffs + gentle Valheim passive HP regeneration
+  let totalHpRegen = 0;
+  let expiredAny = false;
+  for (let i = p.foodBuffs.length - 1; i >= 0; i--) {
+    const fb = p.foodBuffs[i];
+    fb.remaining -= dt;
+    if (fb.remaining <= 0) {
+      p.foodBuffs.splice(i, 1);
+      expiredAny = true;
+    } else {
+      totalHpRegen += fb.hpRegenPerSec;
+    }
+  }
+  if (expiredAny) {
+    recalcPlayerFoodStatCaps(p);
+  } else {
+    recalcPlayerFoodStatCaps(p);
+  }
+  if (totalHpRegen > 0 && p.warmth > 0 && p.hp > 0 && p.hp < p.maxHp) {
+    p.hp = Math.min(p.maxHp, p.hp + totalHpRegen * dt);
+  }
+
+  // 2. Rested Comfort Buff: stand within 5m of lit Campfire + (Shelter OR Workbench) for 5s -> 240s Rested!
+  p.restedTimer = Math.max(0, p.restedTimer - dt);
+  if (state.activeZone === "SURFACE") {
+    let fireWithin5 = false;
+    let comfortStationWithin5 = false;
+    for (let i = 0; i < state.structures.length; i++) {
+      const s = state.structures[i];
+      const d = Math.hypot(p.x - s.x, p.z - s.z);
+      if (d > RESTED_COMFORT_RADIUS) continue;
+      if (s.kind === "CAMPFIRE" && s.fuel > 0) {
+        fireWithin5 = true;
+      } else if (s.kind === "SHELTER" || s.kind === "WORKBENCH") {
+        comfortStationWithin5 = true;
+      }
+    }
+
+    if (fireWithin5 && comfortStationWithin5) {
+      if (p.restedTimer < RESTED_DURATION_SECONDS - 15) {
+        p.restedBuildUp = Math.min(
+          RESTED_BUILDUP_SECONDS,
+          p.restedBuildUp + dt
+        );
+        if (p.restedBuildUp >= RESTED_BUILDUP_SECONDS) {
+          p.restedBuildUp = 0;
+          const wasLow = p.restedTimer < RESTED_DURATION_SECONDS * 0.75;
+          p.restedTimer = RESTED_DURATION_SECONDS;
+          if (wasLow) {
+            events.push({
+              type: "RESTED_GAINED",
+              duration: RESTED_DURATION_SECONDS,
+            });
+          }
+        }
+      } else {
+        p.restedBuildUp = 0;
+      }
+    } else {
+      p.restedBuildUp = Math.max(0, p.restedBuildUp - dt * 2.0);
+    }
+  } else {
+    p.restedBuildUp = 0;
+  }
 }
 
 function activateQuickBuildSlot(
@@ -641,10 +858,12 @@ function stepWarmthAndCampfires(
         ? WARMTH_LANTERN_REGEN
         : WARMTH_TORCH_REGEN
       : 0;
+  const restedWarmthMult =
+    p.restedTimer > 0 ? 1 - RESTED_WARMTH_REDUCTION : 1.0;
 
   if (inCave) {
     // Cool damp subterranean air: gentle chill easily offset by Torch/Lantern or Fur Coat
-    let caveChill = 1.15;
+    let caveChill = 1.15 * restedWarmthMult;
     if (p.hasFurCoat) caveChill *= 1 - FUR_COAT_WARMTH_REDUCTION;
     const netRate = handLightWarmth > 0 ? handLightWarmth * 0.85 - caveChill * 0.35 : -caveChill;
     p.warmth = Math.max(0, Math.min(p.maxWarmth, p.warmth + netRate * dt));
@@ -655,8 +874,9 @@ function stepWarmthAndCampfires(
   } else if (inSnowZone) {
     // Alpine Frostbite: ~2.2x warmth drain (both day & night!) unless Fur Coat or Campfire/Furnace!
     let baseCold =
-      WARMTH_NIGHT_BASE_DRAIN +
-      (state.isNight ? (state.dayNumber - 1) * WARMTH_NIGHT_ESCALATION : 0);
+      (WARMTH_NIGHT_BASE_DRAIN +
+        (state.isNight ? (state.dayNumber - 1) * WARMTH_NIGHT_ESCALATION : 0)) *
+      restedWarmthMult;
     if (p.hasFurCoat) {
       // Fur Coat shields from the 2.2x Frostbite penalty and keeps alpine chill mild
       baseCold *= 1 - FUR_COAT_WARMTH_REDUCTION;
@@ -671,7 +891,8 @@ function stepWarmthAndCampfires(
     p.warmth = Math.max(0, Math.min(p.maxWarmth, p.warmth + netRate * dt));
   } else if (state.isNight) {
     let nightDrain =
-      WARMTH_NIGHT_BASE_DRAIN + (state.dayNumber - 1) * WARMTH_NIGHT_ESCALATION;
+      (WARMTH_NIGHT_BASE_DRAIN + (state.dayNumber - 1) * WARMTH_NIGHT_ESCALATION) *
+      restedWarmthMult;
     if (p.hasFurCoat) {
       nightDrain *= 1 - FUR_COAT_WARMTH_REDUCTION;
     }
@@ -803,7 +1024,8 @@ export function stepSurvival(
   // 4. Player Movement, Stamina (45% walk speed while Blocking) & Grounding
   stepPlayerMovement(state, input, dt, events);
 
-  // 5. Structures Burn Fuel & Warmth System (Campfire, Shelter -60%, Fur Coat -45%, Lantern)
+  // 5. Food Buffs, Rested Comfort Buff & Warmth System
+  stepFoodAndRestedBuffs(state, dt, events);
   stepWarmthAndCampfires(state, dt, events);
 
   // 6. Quick-Action Keys: Torch/Lantern (F), Best Heal (Q), Blueprint Rotate

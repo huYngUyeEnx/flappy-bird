@@ -7,6 +7,7 @@ import {
   GRAPHICS_PRESETS,
   HEAVY_CHARGE_THRESHOLD,
   MAX_DYNAMIC_POINT_LIGHTS,
+  MAX_STRUCTURES,
   PROP_SHADOW_CULL_DIST,
   TREE_ARCHETYPES,
   TREE_KIND_ORDER,
@@ -44,6 +45,12 @@ import {
 } from "./assetFactory";
 import type { LoadedAssetPack } from "./assetLoader";
 import { type BoulderAssetPack, createPainterlyBoulders } from "./boulderBuilder";
+import {
+  type BossSweepTelegraphVisual,
+  createAlphaStalkerRig,
+  createBossSweepTelegraph,
+  createStoneAltarVisual,
+} from "./bossVisuals";
 import {
   type CaveSceneSystem,
   createCaveBruteRig,
@@ -89,12 +96,13 @@ import {
 } from "./snowPeakVisuals";
 import { createSkylineBuildingTextures } from "./textures";
 import {
+  createFenceMergedGeometry,
   createFiberClumpGeometry,
   createFurnaceMesh,
   createIronVeinGeometry,
   createShelterMesh,
-  createSpikeTrapMesh,
-  createStoneWallMesh,
+  createSpikeTrapMergedGeometry,
+  createStoneWallMergedGeometry,
   createWorkbenchMesh,
 } from "./toolBuilders";
 
@@ -144,6 +152,12 @@ export class MistyRidgeScene {
   private readonly summitBeacon: SummitBeaconVisual;
   private readonly snowfall: SnowfallSystem;
   private readonly surfaceCaveMouth: THREE.Group;
+  private readonly stoneAltar: {
+    root: THREE.Group;
+    runeRing: THREE.Mesh;
+    dispose: () => void;
+  };
+  private readonly bossSweepTelegraph: BossSweepTelegraphVisual;
   private caveSystem: CaveSceneSystem;
   private caveShadersWarmedUp = false;
   private forestAssets: PainterlyForestAssets;
@@ -214,6 +228,15 @@ export class MistyRidgeScene {
   >();
   private readonly campfireVisuals = new Map<string, CampfireVisual>();
   private readonly structureVisuals = new Map<string, THREE.Group>();
+  // InstancedMesh Base Walls & Spike Traps (3 draw calls total for up to 96 built defenses!)
+  private readonly fenceMergedGeo: THREE.BufferGeometry;
+  private readonly stoneWallMergedGeo: THREE.BufferGeometry;
+  private readonly spikeTrapMergedGeo: THREE.BufferGeometry;
+  private readonly fenceInstancedMesh: THREE.InstancedMesh;
+  private readonly stoneWallInstancedMesh: THREE.InstancedMesh;
+  private readonly spikeTrapInstancedMesh: THREE.InstancedMesh;
+  private instancedStructCount = -1;
+  private instancedStructHash = 0;
   private readonly monsterVisuals = new Map<
     string,
     { zone: ZoneId; kind: MonsterKind; rig: MonsterRig }
@@ -479,6 +502,51 @@ export class MistyRidgeScene {
       this.darkWoodMat
     );
     this.surfaceGroup.add(this.surfaceCaveMouth);
+    this.stoneAltar = createStoneAltarVisual(this.env, this.boulders.material);
+    this.surfaceGroup.add(this.stoneAltar.root);
+    this.bossSweepTelegraph = createBossSweepTelegraph();
+    this.scene.add(this.bossSweepTelegraph.group);
+
+    // 10a. InstancedMesh Pools for Built Base Defenses (Fence / Stone Wall / Spike Trap = 3 DC total!)
+    this.fenceMergedGeo = createFenceMergedGeometry();
+    this.stoneWallMergedGeo = createStoneWallMergedGeometry();
+    this.spikeTrapMergedGeo = createSpikeTrapMergedGeometry();
+
+    this.fenceInstancedMesh = new THREE.InstancedMesh(
+      this.fenceMergedGeo,
+      this.woodMat,
+      MAX_STRUCTURES
+    );
+    this.fenceInstancedMesh.castShadow = true;
+    this.fenceInstancedMesh.receiveShadow = true;
+    this.fenceInstancedMesh.frustumCulled = false;
+    this.fenceInstancedMesh.count = 0;
+
+    this.stoneWallInstancedMesh = new THREE.InstancedMesh(
+      this.stoneWallMergedGeo,
+      this.darkStoneMat,
+      MAX_STRUCTURES
+    );
+    this.stoneWallInstancedMesh.castShadow = true;
+    this.stoneWallInstancedMesh.receiveShadow = true;
+    this.stoneWallInstancedMesh.frustumCulled = false;
+    this.stoneWallInstancedMesh.count = 0;
+
+    this.spikeTrapInstancedMesh = new THREE.InstancedMesh(
+      this.spikeTrapMergedGeo,
+      this.darkWoodMat,
+      MAX_STRUCTURES
+    );
+    this.spikeTrapInstancedMesh.castShadow = false;
+    this.spikeTrapInstancedMesh.receiveShadow = true;
+    this.spikeTrapInstancedMesh.frustumCulled = false;
+    this.spikeTrapInstancedMesh.count = 0;
+
+    this.surfaceGroup.add(
+      this.fenceInstancedMesh,
+      this.stoneWallInstancedMesh,
+      this.spikeTrapInstancedMesh
+    );
 
     // 10b. Deep Mine Cave Group (Swapped Zero-Overlap Space, hidden until player enters!)
     this.caveSystem = createCaveSceneSystem(
@@ -866,6 +934,11 @@ export class MistyRidgeScene {
     this.campfireVisuals.clear();
     for (const f of this.structureVisuals.values()) this.surfaceGroup.remove(f);
     this.structureVisuals.clear();
+    this.fenceInstancedMesh.count = 0;
+    this.stoneWallInstancedMesh.count = 0;
+    this.spikeTrapInstancedMesh.count = 0;
+    this.instancedStructCount = -1;
+    this.instancedStructHash = 0;
     for (const m of this.monsterVisuals.values()) {
       m.rig.root.parent?.remove(m.rig.root);
     }
@@ -1566,12 +1639,39 @@ export class MistyRidgeScene {
       }
     }
 
-    // 5. Built Structures (Surface only — skipped while inside Cave!)
+    // 5. Built Structures (Fences, Stone Walls & Spike Traps batched via 3 InstancedMeshes!)
     if (!inCave) {
       const campTpl = this.loadedAssets?.campfireTemplate ?? null;
-      const fenceTpl = this.loadedAssets?.fenceTemplate ?? null;
       this.scratchCampIds.clear();
       this.scratchStructIds.clear();
+
+      let fenceCount = 0;
+      let stoneWallCount = 0;
+      let trapCount = 0;
+      let sigHash = state.structures.length * 31;
+
+      for (let i = 0; i < state.structures.length; i++) {
+        const s = state.structures[i];
+        if (
+          s.kind === "FENCE" ||
+          s.kind === "STONE_WALL" ||
+          s.kind === "SPIKE_TRAP"
+        ) {
+          const kindTag =
+            s.kind === "FENCE" ? 1 : s.kind === "STONE_WALL" ? 2 : 3;
+          sigHash =
+            (sigHash * 33 +
+              kindTag * 131 +
+              Math.round(s.x * 10) +
+              Math.round(s.z * 10) +
+              Math.round(s.yaw * 100) +
+              Math.round(s.hp)) |
+            0;
+        }
+      }
+      const rebuildBatchedDefenses =
+        state.structures.length !== this.instancedStructCount ||
+        sigHash !== this.instancedStructHash;
 
       for (const s of state.structures) {
         if (s.kind === "CAMPFIRE") {
@@ -1595,6 +1695,33 @@ export class MistyRidgeScene {
               0.72 + fuelRatio * 0.35
             );
           }
+        } else if (
+          s.kind === "FENCE" ||
+          s.kind === "STONE_WALL" ||
+          s.kind === "SPIKE_TRAP"
+        ) {
+          if (rebuildBatchedDefenses) {
+            const hpRatio = s.hp / Math.max(1, s.maxHp);
+            const damageLean =
+              s.kind !== "SPIKE_TRAP" && hpRatio < 0.55
+                ? (1 - hpRatio) * 0.14
+                : 0;
+            this.tmpPos.set(s.x, s.y, s.z);
+            this.tmpEuler.set(0, s.yaw, damageLean, "YXZ");
+            this.tmpQuat.setFromEuler(this.tmpEuler);
+            this.tmpScale.set(1, 1, 1);
+            this.tmpMat.compose(this.tmpPos, this.tmpQuat, this.tmpScale);
+            if (s.kind === "FENCE" && fenceCount < MAX_STRUCTURES) {
+              this.fenceInstancedMesh.setMatrixAt(fenceCount++, this.tmpMat);
+            } else if (s.kind === "STONE_WALL" && stoneWallCount < MAX_STRUCTURES) {
+              this.stoneWallInstancedMesh.setMatrixAt(
+                stoneWallCount++,
+                this.tmpMat
+              );
+            } else if (s.kind === "SPIKE_TRAP" && trapCount < MAX_STRUCTURES) {
+              this.spikeTrapInstancedMesh.setMatrixAt(trapCount++, this.tmpMat);
+            }
+          }
         } else {
           this.scratchStructIds.add(s.id);
           let mesh = this.structureVisuals.get(s.id);
@@ -1607,25 +1734,28 @@ export class MistyRidgeScene {
               );
             } else if (s.kind === "FURNACE") {
               mesh = createFurnaceMesh(this.darkStoneMat).root;
-            } else if (s.kind === "SPIKE_TRAP") {
-              mesh = createSpikeTrapMesh(this.woodMat, this.darkWoodMat);
             } else if (s.kind === "SHELTER") {
               mesh = createShelterMesh(this.woodMat, this.hideMat);
-            } else if (s.kind === "STONE_WALL") {
-              mesh = createStoneWallMesh(this.dropStoneMat, this.darkStoneMat);
             } else {
-              mesh = createFenceMesh(this.woodMat, fenceTpl);
+              mesh = createFenceMesh(this.woodMat, null);
             }
             mesh.position.set(s.x, s.y, s.z);
             mesh.rotation.y = s.yaw;
             this.surfaceGroup.add(mesh);
             this.structureVisuals.set(s.id, mesh);
           }
-          if (s.kind === "FENCE" || s.kind === "STONE_WALL") {
-            const hpRatio = s.hp / s.maxHp;
-            mesh.rotation.z = hpRatio < 0.5 ? (1 - hpRatio) * 0.12 : 0;
-          }
         }
+      }
+
+      if (rebuildBatchedDefenses) {
+        this.instancedStructCount = state.structures.length;
+        this.instancedStructHash = sigHash;
+        this.fenceInstancedMesh.count = fenceCount;
+        this.fenceInstancedMesh.instanceMatrix.needsUpdate = true;
+        this.stoneWallInstancedMesh.count = stoneWallCount;
+        this.stoneWallInstancedMesh.instanceMatrix.needsUpdate = true;
+        this.spikeTrapInstancedMesh.count = trapCount;
+        this.spikeTrapInstancedMesh.instanceMatrix.needsUpdate = true;
       }
 
       for (const [id, vis] of this.campfireVisuals.entries()) {
@@ -1653,11 +1783,13 @@ export class MistyRidgeScene {
       if (!entry || entry.kind !== m.kind) {
         if (entry) entry.rig.root.parent?.remove(entry.rig.root);
         const rig =
-          m.kind === "CAVE_BRUTE"
-            ? createCaveBruteRig(this.env)
-            : m.kind === "FROST_WOLF"
-              ? createFrostWolfRig(this.env)
-              : createMonsterRig(this.env, stalkerTpl);
+          m.kind === "ALPHA_STALKER"
+            ? createAlphaStalkerRig(this.env)
+            : m.kind === "CAVE_BRUTE"
+              ? createCaveBruteRig(this.env)
+              : m.kind === "FROST_WOLF"
+                ? createFrostWolfRig(this.env)
+                : createMonsterRig(this.env, stalkerTpl);
         const targetGroup =
           m.zone === "CAVE" ? this.caveSystem.caveGroup : this.surfaceGroup;
         targetGroup.add(rig.root);
@@ -1667,8 +1799,13 @@ export class MistyRidgeScene {
       const rig = entry.rig;
       const isWolf = m.kind === "FROST_WOLF";
       const isBrute = m.kind === "CAVE_BRUTE";
+      const isSweepWindup =
+        m.attackPhase === "WINDUP" && m.attackPattern === "SWEEP";
       rig.root.position.set(m.x, m.y, m.z);
-      rig.root.rotation.y = m.yaw;
+      rig.root.rotation.y =
+        m.attackPhase === "STRIKE" && m.attackPattern === "SWEEP"
+          ? m.yaw + (1 - m.attackPhaseTimer / 0.16) * Math.PI * 2
+          : m.yaw;
 
       const stride =
         Math.sin(this.elapsed * (isWolf ? 12.5 : isBrute ? 6.5 : 9.5) + m.x) *
@@ -1680,22 +1817,38 @@ export class MistyRidgeScene {
         rig.torso.rotation.z = Math.sin(this.elapsed * 16) * 0.16;
         rig.leftArm.rotation.x = -0.65;
         rig.rightArm.rotation.x = -0.55;
+        rig.leftArm.rotation.z = 0;
+        rig.rightArm.rotation.z = 0;
+      } else if (isSweepWindup) {
+        // Wide outstretched arms coiling for 360 ground sweep!
+        rig.leftLeg.rotation.x = 0.2;
+        rig.rightLeg.rotation.x = -0.2;
+        rig.torso.rotation.x = 0.14;
+        rig.torso.rotation.z = 0;
+        rig.leftArm.rotation.x = -0.3;
+        rig.rightArm.rotation.x = -0.3;
+        rig.leftArm.rotation.z = 1.35;
+        rig.rightArm.rotation.z = -1.35;
       } else if (m.attackPhase === "WINDUP") {
-        // Unmistakable telegraph: crouched rear-up / colossal overhead double-fist slam!
+        // Unmistakable overhead telegraph for crisp Timed Parry!
         rig.leftLeg.rotation.x = 0.25;
         rig.rightLeg.rotation.x = -0.25;
-        rig.torso.rotation.x = isWolf ? -0.45 : isBrute ? -0.32 : -0.22;
+        rig.torso.rotation.x = isWolf ? -0.45 : m.isBoss ? -0.32 : -0.22;
         rig.torso.rotation.z = 0;
-        rig.leftArm.rotation.x = isWolf ? -1.45 : isBrute ? -2.85 : -2.55;
-        rig.rightArm.rotation.x = isWolf ? -1.55 : isBrute ? -2.85 : -2.65;
+        rig.leftArm.rotation.x = isWolf ? -1.45 : m.isBoss ? -2.85 : -2.55;
+        rig.rightArm.rotation.x = isWolf ? -1.55 : m.isBoss ? -2.85 : -2.65;
+        rig.leftArm.rotation.z = 0;
+        rig.rightArm.rotation.z = 0;
       } else if (m.attackPhase === "STRIKE" || m.attackAnimTimer > 0) {
         const swipe = Math.sin(
           (Math.max(0.01, m.attackAnimTimer) / 0.34) * Math.PI
         );
-        rig.torso.rotation.x = (isWolf || isBrute ? 0.42 : 0.32) * swipe;
+        rig.torso.rotation.x = (isWolf || m.isBoss ? 0.42 : 0.32) * swipe;
         rig.torso.rotation.z = 0;
         rig.leftArm.rotation.x = -1.5 * swipe - 0.25;
         rig.rightArm.rotation.x = -1.65 * swipe - 0.25;
+        rig.leftArm.rotation.z = 0;
+        rig.rightArm.rotation.z = 0;
       } else if (m.aiState === "FLEE_LIGHT") {
         rig.torso.rotation.x = 0;
         rig.torso.rotation.z = 0;
@@ -1703,6 +1856,8 @@ export class MistyRidgeScene {
         rig.rightLeg.rotation.x = -stride;
         rig.leftArm.rotation.x = isWolf ? -stride : -0.9;
         rig.rightArm.rotation.x = isWolf ? stride : -0.9;
+        rig.leftArm.rotation.z = 0;
+        rig.rightArm.rotation.z = 0;
       } else {
         rig.torso.rotation.x = 0;
         rig.torso.rotation.z = 0;
@@ -1710,6 +1865,8 @@ export class MistyRidgeScene {
         rig.rightLeg.rotation.x = -stride;
         rig.leftArm.rotation.x = isWolf ? -stride * 0.9 : -0.35 - stride * 0.4;
         rig.rightArm.rotation.x = isWolf ? stride * 0.9 : -0.35 + stride * 0.4;
+        rig.leftArm.rotation.z = 0;
+        rig.rightArm.rotation.z = 0;
       }
 
       let mode: MonsterVisualMode = "NONE";
@@ -1968,6 +2125,7 @@ export class MistyRidgeScene {
     if (inCave) {
       this.caveSystem.updateVisuals(this.elapsed);
     } else {
+      this.stoneAltar.runeRing.rotation.z = this.elapsed * 0.45;
       this.summitBeacon.update(state.beacon, this.elapsed);
       this.snowfall.update(
         state.player.x,
@@ -1979,6 +2137,7 @@ export class MistyRidgeScene {
       this.updatePropShadowCulling(state, dt);
       this.groundAndGrass.update(state);
     }
+    this.bossSweepTelegraph.update(state, this.elapsed);
 
     this.updatePlayerAndCamera(state, cameraMode, tpsCamDist, dt);
 
@@ -2058,9 +2217,25 @@ export class MistyRidgeScene {
     this.surfaceGroup.remove(
       this.summitBeacon.root,
       this.snowfall.points,
-      this.surfaceCaveMouth
+      this.surfaceCaveMouth,
+      this.stoneAltar.root,
+      this.fenceInstancedMesh,
+      this.stoneWallInstancedMesh,
+      this.spikeTrapInstancedMesh
     );
-    this.scene.remove(this.surfaceGroup, this.caveSystem.caveGroup);
+    this.scene.remove(
+      this.surfaceGroup,
+      this.caveSystem.caveGroup,
+      this.bossSweepTelegraph.group
+    );
+    this.stoneAltar.dispose();
+    this.bossSweepTelegraph.dispose();
+    this.fenceInstancedMesh.dispose();
+    this.stoneWallInstancedMesh.dispose();
+    this.spikeTrapInstancedMesh.dispose();
+    this.fenceMergedGeo.dispose();
+    this.stoneWallMergedGeo.dispose();
+    this.spikeTrapMergedGeo.dispose();
     this.caveSystem.dispose();
     this.summitBeacon.dispose();
     this.snowfall.dispose();

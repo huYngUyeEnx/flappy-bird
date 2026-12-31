@@ -1,4 +1,13 @@
 import {
+  ALPHA_STALKER_ATTACK_RANGE,
+  ALPHA_STALKER_DAMAGE,
+  ALPHA_STALKER_HP,
+  ALPHA_STALKER_SPEED,
+  BOSS_SWEEP_COOLDOWN,
+  BOSS_SWEEP_RADIUS_P1,
+  BOSS_SWEEP_RADIUS_P2,
+  BOSS_SWEEP_WINDUP_P1,
+  BOSS_SWEEP_WINDUP_P2,
   CAMPFIRE_FEAR_RADIUS,
   CAVE_BOSS_X,
   CAVE_BOSS_Z,
@@ -59,6 +68,72 @@ import { getGroundHeight } from "./worldGen";
 // Forest Stalker & Snow Peak Frost Wolf Spawning & Telegraph AI
 // ============================================================================
 
+export function spawnAlphaStalker(
+  state: WorldState,
+  events: SurvivalEvent[],
+  anchorX: number,
+  anchorZ: number
+): boolean {
+  for (let i = 0; i < state.monsters.length; i++) {
+    if (state.monsters[i].kind === "ALPHA_STALKER") return false;
+  }
+  const angle = nextStateRand(state) * Math.PI * 2;
+  let sx = anchorX + Math.cos(angle) * 11.0;
+  let sz = anchorZ + Math.sin(angle) * 11.0;
+  const r = Math.hypot(sx, sz);
+  if (r > WORLD_RADIUS - 5) {
+    sx = (sx / r) * (WORLD_RADIUS - 5);
+    sz = (sz / r) * (WORLD_RADIUS - 5);
+  }
+  const sy = getGroundHeight(sx, sz);
+  const boss: MonsterEntity = {
+    id: allocEntityId(state, "alpha"),
+    zone: "SURFACE",
+    kind: "ALPHA_STALKER",
+    isBoss: true,
+    bossPhase: 1,
+    x: sx,
+    y: sy,
+    z: sz,
+    vx: 0,
+    vz: 0,
+    yaw: Math.atan2(state.player.x - sx, state.player.z - sz),
+    hp: ALPHA_STALKER_HP,
+    maxHp: ALPHA_STALKER_HP,
+    speed: ALPHA_STALKER_SPEED,
+    damage: ALPHA_STALKER_DAMAGE,
+    armored: false,
+    armorBrokenTimer: 0,
+    aiState: "CHASE",
+    attackPhase: "IDLE",
+    attackPattern: "HEAVY_SLAM",
+    attackPhaseTimer: 0,
+    attackWindupDuration: 0.78,
+    attackStrikeDealt: false,
+    sweepCooldown: 3.2,
+    staggerTimer: 0,
+    slowTimer: 0,
+    trapTickAccum: 0,
+    targetFenceId: null,
+    attackCooldown: 0.85,
+    attackAnimTimer: 0,
+    hitFlashTimer: 0,
+    growlCooldown: 2.5,
+    patrolAngle: 0,
+    patrolTimer: 3.0,
+  };
+  state.monsters.push(boss);
+  events.push({
+    type: "BOSS_SPAWN",
+    kind: "ALPHA_STALKER",
+    name: "Lãnh Chúa Sương Mù",
+    x: sx,
+    y: sy,
+    z: sz,
+  });
+  return true;
+}
+
 export function spawnCaveBrute(state: WorldState): void {
   for (let i = 0; i < state.monsters.length; i++) {
     if (state.monsters[i].kind === "CAVE_BRUTE") return;
@@ -67,6 +142,8 @@ export function spawnCaveBrute(state: WorldState): void {
     id: allocEntityId(state, "brute"),
     zone: "CAVE",
     kind: "CAVE_BRUTE",
+    isBoss: true,
+    bossPhase: 1,
     x: CAVE_BOSS_X,
     y: getCaveFloorHeight(CAVE_BOSS_X, CAVE_BOSS_Z),
     z: CAVE_BOSS_Z,
@@ -81,8 +158,11 @@ export function spawnCaveBrute(state: WorldState): void {
     armorBrokenTimer: 0,
     aiState: "PATROL",
     attackPhase: "IDLE",
+    attackPattern: "HEAVY_SLAM",
     attackPhaseTimer: 0,
+    attackWindupDuration: 0.85,
     attackStrikeDealt: false,
+    sweepCooldown: 4.5,
     staggerTimer: 0,
     slowTimer: 0,
     trapTickAccum: 0,
@@ -143,6 +223,8 @@ export function spawnMonster(
     id: allocEntityId(state, isWolf ? "wolf" : "mob"),
     zone: "SURFACE",
     kind,
+    isBoss: false,
+    bossPhase: 1,
     x: sx,
     y: getGroundHeight(sx, sz),
     z: sz,
@@ -157,8 +239,11 @@ export function spawnMonster(
     armorBrokenTimer: 0,
     aiState: "PATROL",
     attackPhase: "IDLE",
+    attackPattern: "HEAVY_SLAM",
     attackPhaseTimer: 0,
+    attackWindupDuration: 0.56,
     attackStrikeDealt: false,
+    sweepCooldown: 99,
     staggerTimer: 0,
     slowTimer: 0,
     trapTickAccum: 0,
@@ -248,8 +333,15 @@ export function updateMonsters(
 
   // Surface-only spawners pause cleanly while exploring the Deep Mine Cave!
   if (!inCave) {
-    // 1. Night Forest Spawner
+    // 1. Night Forest Spawner + Auto-Spawn Alpha Stalker Boss on Night 3!
     if (state.isNight) {
+      if (
+        state.dayNumber >= 3 &&
+        !state.bossesDefeated.alphaStalker &&
+        state.dayTime >= 112
+      ) {
+        spawnAlphaStalker(state, events, p.x, p.z);
+      }
       state.monsterSpawnTimer -= dt;
       if (state.monsterSpawnTimer <= 0) {
         spawnNightMonster(state, events);
@@ -321,10 +413,34 @@ export function updateMonsters(
     m.growlCooldown = Math.max(0, m.growlCooldown - dt);
     m.slowTimer = Math.max(0, m.slowTimer - dt);
     m.armorBrokenTimer = Math.max(0, m.armorBrokenTimer - dt);
+    m.sweepCooldown = Math.max(0, m.sweepCooldown - dt);
+
+    // Boss Phase 2 Enrage transition at < 50% HP (faster cadence + wider sweep!)
+    if (m.isBoss && m.bossPhase === 1 && m.hp < m.maxHp * 0.5) {
+      m.bossPhase = 2;
+      m.speed *= 1.15;
+      m.sweepCooldown = Math.min(m.sweepCooldown, 1.0);
+      events.push({
+        type: "BOSS_PHASE_2",
+        kind: m.kind,
+        name:
+          m.kind === "CAVE_BRUTE" ? "Khổng Lồ Đá" : "Lãnh Chúa Sương Mù",
+        x: m.x,
+        y: m.y + 1.5,
+        z: m.z,
+      });
+    }
 
     const isBrute = m.kind === "CAVE_BRUTE";
-    const mobRadius = isBrute ? 1.05 : 0.52;
-    const attackRange = isBrute ? CAVE_BRUTE_ATTACK_RANGE : MONSTER_ATTACK_RANGE;
+    const isAlpha = m.kind === "ALPHA_STALKER";
+    const mobRadius = isBrute ? 1.05 : isAlpha ? 0.82 : 0.52;
+    const attackRange = isBrute
+      ? CAVE_BRUTE_ATTACK_RANGE
+      : isAlpha
+        ? ALPHA_STALKER_ATTACK_RANGE
+        : MONSTER_ATTACK_RANGE;
+    const sweepRadius =
+      m.bossPhase === 2 ? BOSS_SWEEP_RADIUS_P2 : BOSS_SWEEP_RADIUS_P1;
 
     // Check Spike Trap overlap (Surface only)
     let onSpikeTrap = false;
@@ -369,9 +485,10 @@ export function updateMonsters(
       continue;
     }
 
-    // Daytime retreat into mist (skip inside Cave, during Summit Beacon defense, or for alpine Frost Wolves!)
+    // Daytime retreat into mist (skip inside Cave, for Bosses, during Summit Beacon defense, or alpine Frost Wolves!)
     const staysActiveInDay =
       inCave ||
+      m.isBoss ||
       isBeaconDefending ||
       (m.kind === "FROST_WOLF" && m.y >= SNOW_WEATHER_START_Y - 0.5);
     if (!state.isNight && !staysActiveInDay) {
@@ -448,14 +565,21 @@ export function updateMonsters(
           m.attackPhaseTimer <= MONSTER_STRIKE_DURATION * 0.65
         ) {
           m.attackStrikeDealt = true;
-          if (distP <= attackRange + 0.65) {
-            resolveMonsterStrikeOnPlayer(state, m, events);
+          const hitReach =
+            m.attackPattern === "SWEEP" ? sweepRadius : attackRange + 0.65;
+          if (distP <= hitReach) {
+            resolveMonsterStrikeOnPlayer(
+              state,
+              m,
+              events,
+              m.attackPattern === "SWEEP"
+            );
           }
         }
         if (m.attackPhase === "STRIKE" && m.attackPhaseTimer <= 0) {
           m.attackPhase = "RECOVER";
-          m.attackPhaseTimer = isBrute
-            ? MONSTER_RECOVER_DURATION + 0.35
+          m.attackPhaseTimer = m.isBoss
+            ? (m.bossPhase === 2 ? 0.42 : 0.62)
             : MONSTER_RECOVER_DURATION;
         }
       } else if (m.attackPhase === "RECOVER") {
@@ -463,8 +587,8 @@ export function updateMonsters(
         m.vz *= Math.exp(-9 * dt);
         if (m.attackPhaseTimer <= 0) {
           m.attackPhase = "IDLE";
-          m.attackCooldown = isBrute
-            ? MONSTER_ATTACK_COOLDOWN + 0.35
+          m.attackCooldown = m.isBoss
+            ? (m.bossPhase === 2 ? 0.65 : 0.95)
             : MONSTER_ATTACK_COOLDOWN;
         }
       }
@@ -483,11 +607,11 @@ export function updateMonsters(
       continue;
     }
 
-    // 1. Check Firelight Fear (Cave Brute boss is fearless of torches!)
+    // 1. Check Firelight Fear (Bosses are fearless of torches!)
     let fleeFromX: number | null = null;
     let fleeFromZ: number | null = null;
 
-    if (!isBrute && !inCave) {
+    if (!m.isBoss && !inCave) {
       for (let sIdx = 0; sIdx < state.structures.length; sIdx++) {
         const s = state.structures[sIdx];
         if (s.kind !== "CAMPFIRE" || s.fuel <= 0) continue;
@@ -510,9 +634,11 @@ export function updateMonsters(
     let desiredVz = 0;
     const detectRadius = isBrute
       ? 22.0
-      : isBeaconDefending
-        ? MONSTER_DETECT_RADIUS * 2.1
-        : MONSTER_DETECT_RADIUS;
+      : isAlpha
+        ? 44.0
+        : isBeaconDefending
+          ? MONSTER_DETECT_RADIUS * 2.1
+          : MONSTER_DETECT_RADIUS;
 
     if (fleeFromX !== null && fleeFromZ !== null) {
       m.aiState = "FLEE_LIGHT";
@@ -574,28 +700,62 @@ export function updateMonsters(
             m.targetFenceId = null;
           }
         }
-      } else if (distP <= attackRange && m.attackCooldown <= 0) {
+      } else if (
+        m.isBoss &&
+        m.sweepCooldown <= 0 &&
+        distP <= sweepRadius * 0.9 &&
+        m.attackCooldown <= 0
+      ) {
+        // Boss Pattern 2: Ground-Telegraphed 360 Sweep Attack!
         m.aiState = "ATTACK_PLAYER";
         m.targetFenceId = null;
         m.yaw = Math.atan2(dxP, dzP);
         m.attackPhase = "WINDUP";
-        const wMin = isBrute
-          ? CAVE_BRUTE_WINDUP_MIN
-          : m.kind === "FROST_WOLF"
-            ? FROST_WOLF_WINDUP_MIN
-            : MONSTER_WINDUP_MIN;
-        const wMax = isBrute
-          ? CAVE_BRUTE_WINDUP_MAX
-          : m.kind === "FROST_WOLF"
-            ? FROST_WOLF_WINDUP_MAX
-            : MONSTER_WINDUP_MAX;
-        m.attackPhaseTimer = wMin + nextStateRand(state) * (wMax - wMin);
+        m.attackPattern = "SWEEP";
+        const sweepWindup =
+          m.bossPhase === 2 ? BOSS_SWEEP_WINDUP_P2 : BOSS_SWEEP_WINDUP_P1;
+        m.attackWindupDuration = sweepWindup;
+        m.attackPhaseTimer = sweepWindup;
+        m.sweepCooldown =
+          m.bossPhase === 2 ? BOSS_SWEEP_COOLDOWN * 0.72 : BOSS_SWEEP_COOLDOWN;
         m.attackStrikeDealt = false;
         events.push({
           type: "MONSTER_WINDUP",
           monsterId: m.id,
           x: m.x,
-          y: m.y + (isBrute ? 2.1 : 1.45),
+          y: m.y + 1.8,
+          z: m.z,
+        });
+      } else if (distP <= attackRange && m.attackCooldown <= 0) {
+        // Pattern 1: Heavy Telegraphed Slam / Claw Strike (ideal Timed Parry target!)
+        m.aiState = "ATTACK_PLAYER";
+        m.targetFenceId = null;
+        m.yaw = Math.atan2(dxP, dzP);
+        m.attackPhase = "WINDUP";
+        m.attackPattern = "HEAVY_SLAM";
+        const wMin = isBrute
+          ? CAVE_BRUTE_WINDUP_MIN
+          : isAlpha
+            ? (m.bossPhase === 2 ? 0.62 : 0.72)
+            : m.kind === "FROST_WOLF"
+              ? FROST_WOLF_WINDUP_MIN
+              : MONSTER_WINDUP_MIN;
+        const wMax = isBrute
+          ? CAVE_BRUTE_WINDUP_MAX
+          : isAlpha
+            ? (m.bossPhase === 2 ? 0.74 : 0.84)
+            : m.kind === "FROST_WOLF"
+              ? FROST_WOLF_WINDUP_MAX
+              : MONSTER_WINDUP_MAX;
+        const windupDur = wMin + nextStateRand(state) * (wMax - wMin);
+        m.attackWindupDuration = windupDur;
+        m.attackPhaseTimer = windupDur;
+        m.attackStrikeDealt = false;
+        events.push({
+          type: "MONSTER_WINDUP",
+          monsterId: m.id,
+          x: m.x,
+          y: m.y + (m.isBoss ? 2.1 : 1.45),
           z: m.z,
         });
       } else {

@@ -1,5 +1,6 @@
 import {
   Camera,
+  FloppyDisk,
   Gauge,
   Monitor,
   SlidersHorizontal,
@@ -16,6 +17,8 @@ import type { GraphicsQuality, SurvivalSettings } from "../types";
 interface SettingsModalProps {
   open: boolean;
   settings: SurvivalSettings;
+  canQuickSave?: boolean;
+  onQuickSave?: () => void;
   onUpdate: (patch: Partial<SurvivalSettings>) => void;
   onClose: () => void;
 }
@@ -23,6 +26,8 @@ interface SettingsModalProps {
 export default function SettingsModal({
   open,
   settings,
+  canQuickSave = false,
+  onQuickSave,
   onUpdate,
   onClose,
 }: SettingsModalProps) {
@@ -309,14 +314,27 @@ export default function SettingsModal({
               </div>
             </div>
 
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={onClose}
-              className="mt-5 w-full rounded-xl bg-zinc-100 py-2.5 text-sm font-bold text-zinc-950 transition hover:bg-white"
-            >
-              Áp dụng &amp; Tiếp tục
-            </button>
+            <div className="mt-5 flex flex-col gap-2">
+              {canQuickSave && onQuickSave && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={onQuickSave}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/45 bg-amber-400/15 py-2.5 text-sm font-bold text-amber-200 transition hover:bg-amber-400/25"
+                >
+                  <FloppyDisk weight="duotone" className="h-4 w-4" />
+                  Lưu nhanh tiến độ (Save)
+                </button>
+              )}
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onClose}
+                className="w-full rounded-xl bg-zinc-100 py-2.5 text-sm font-bold text-zinc-950 transition hover:bg-white"
+              >
+                Áp dụng &amp; Tiếp tục
+              </button>
+            </div>
           </motion.div>
         </motion.div>
       )}

@@ -8,6 +8,7 @@ import {
   NEUTRAL_INPUT,
   PLACEMENT_ROTATE_STEP_RAD,
   RECIPES,
+  SAVE_STORAGE_KEY,
   SETTINGS_STORAGE_KEY,
   TPS_DESIRED_DIST,
   WORLD_SEED,
@@ -21,7 +22,10 @@ import {
   continueEndlessMode,
   createHudSnapshot,
   createInitialWorldState,
+  deserializeWorldState,
+  extractSaveSummary,
   refreshAimingState,
+  serializeWorldState,
   stepSurvival,
   switchZone,
   triggerCraftOrBlueprint,
@@ -38,6 +42,7 @@ import type {
   HotbarSlot,
   HudSnapshot,
   PerfMetrics,
+  SaveSummaryInfo,
   SurvivalInput,
   SurvivalSettings,
   WorldState,
@@ -142,18 +147,47 @@ function saveSettings(settings: SurvivalSettings): void {
   }
 }
 
+function readSavedWorldJson(): unknown {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function readSaveSummary(): SaveSummaryInfo | null {
+  return extractSaveSummary(readSavedWorldJson());
+}
+
+function writeWorldSaveToStorage(state: WorldState): SaveSummaryInfo | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const payload = serializeWorldState(state, Date.now());
+    window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+    return extractSaveSummary(payload);
+  } catch {
+    return null;
+  }
+}
+
 export interface UseMistyRidgeReturn {
   webglSupported: boolean;
   assetStatus: AssetLoadStatus;
   snapshot: HudSnapshot;
   perfMetrics: PerfMetrics;
   settings: SurvivalSettings;
+  saveSummary: SaveSummaryInfo | null;
   isPointerLocked: boolean;
   craftMenuOpen: boolean;
   settingsOpen: boolean;
   toastBanner: string | null;
   zoneFading: boolean;
   startGame: () => void;
+  continueSavedGame: () => void;
+  saveGameNow: () => void;
   restartGame: () => void;
   continueEndless: () => void;
   resumePointerLock: () => void;
@@ -181,7 +215,11 @@ function isWorldStateSchemaValid(w: WorldState | null | undefined): boolean {
       Array.isArray(w.frostCrystals) &&
       w.beacon &&
       typeof w.beacon.depositedCores === "number" &&
+      w.bossesDefeated &&
       w.player &&
+      Array.isArray(w.player.foodBuffs) &&
+      typeof w.player.restedTimer === "number" &&
+      typeof w.player.hasForestFang === "boolean" &&
       typeof w.player.activeSlot === "number" &&
       typeof w.player.chargeTime === "number" &&
       typeof w.player.swingBufferTimer === "number" &&
@@ -205,6 +243,9 @@ export function useMistyRidge(
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [toastBanner, setToastBanner] = useState<string | null>(null);
   const [zoneFading, setZoneFading] = useState<boolean>(false);
+  const [saveSummary, setSaveSummary] = useState<SaveSummaryInfo | null>(() =>
+    readSaveSummary()
+  );
   const [perfMetrics, setPerfMetrics] = useState<PerfMetrics>({
     fps: 60,
     drawCalls: 0,
@@ -389,6 +430,8 @@ export function useMistyRidge(
   const startGame = useCallback(() => {
     soundRef.current?.unlock();
     clearInputs();
+    zoneTransitioningRef.current = false;
+    setZoneFading(false);
     const fresh = createInitialWorldState(readBestNights(), WORLD_SEED, true);
     worldRef.current = fresh;
     tpsCamDistRef.current = TPS_DESIRED_DIST;
@@ -397,11 +440,57 @@ export function useMistyRidge(
     setSettingsOpen(false);
     setSnapshot(createHudSnapshot(fresh));
     showToast(
-      "Hoàng hôn buông xuống — Gom gỗ, đá, sợi cỏ dựng trại · Chuột phải để Đỡ/Parry!",
+      "Hoàng hôn buông xuống — Dựng Lửa trại + Lều lấy buff Rested · Chuột phải để Parry!",
       4200
     );
     requestLockSafe();
   }, [clearInputs, requestLockSafe, showToast]);
+
+  const continueSavedGame = useCallback(() => {
+    soundRef.current?.unlock();
+    clearInputs();
+    zoneTransitioningRef.current = false;
+    setZoneFading(false);
+    const restored = deserializeWorldState(
+      readSavedWorldJson(),
+      readBestNights()
+    );
+    if (!restored) {
+      showToast("Không đọc được bản lưu — Bắt đầu ván mới!", 2600);
+      startGame();
+      return;
+    }
+    worldRef.current = restored;
+    tpsCamDistRef.current = computeTpsSafeDistance(restored);
+    sceneRef.current?.rebuildWorldNodes(restored);
+    sceneRef.current?.onZoneSwitched(
+      restored,
+      settingsRef.current.cameraMode,
+      tpsCamDistRef.current
+    );
+    refreshAimingState(
+      restored,
+      settingsRef.current.cameraMode,
+      tpsCamDistRef.current
+    );
+    setCraftMenuOpen(false);
+    setSettingsOpen(false);
+    setSnapshot(createHudSnapshot(restored));
+    showToast(
+      `Đã tiếp tục ván chơi — Ngày ${restored.dayNumber} (${restored.activeZone === "CAVE" ? "Hang Sâu" : "Rừng Thông"})`,
+      3200
+    );
+    requestLockSafe();
+  }, [clearInputs, requestLockSafe, showToast, startGame]);
+
+  const saveGameNow = useCallback(() => {
+    if (worldRef.current.phase !== "PLAYING") return;
+    const summary = writeWorldSaveToStorage(worldRef.current);
+    if (summary) {
+      setSaveSummary(summary);
+      showToast(`Đã lưu nhanh ván chơi (Ngày ${summary.dayNumber})!`, 2400);
+    }
+  }, [showToast]);
 
   const restartGame = useCallback(() => {
     startGame();
@@ -719,6 +808,10 @@ export function useMistyRidge(
     let lastBeaconStatus = worldRef.current.beacon.status;
     let lastBeaconSec = Math.ceil(worldRef.current.beacon.defenseTimer);
     let lastZone = worldRef.current.activeZone;
+    let lastRestedActive = worldRef.current.player.restedTimer > 0;
+    let lastFoodCount = worldRef.current.player.foodBuffs.length;
+    let lastFang = worldRef.current.player.hasForestFang;
+    let lastStructCount = worldRef.current.structures.length;
     let lastChargeStep = 0;
     let lastPhase = worldRef.current.phase;
     let lastNight = worldRef.current.isNight;
@@ -809,11 +902,37 @@ export function useMistyRidge(
               const wStr = ev.warmthGain > 0 ? ` · +${ev.warmthGain} Nhiệt` : "";
               showToast(`${ev.itemLabel}: +${ev.healed} Máu${wStr}`, 1600);
             } else if (ev.type === "SLEEP_TO_DAWN") {
+              const sum = writeWorldSaveToStorage(world);
+              if (sum) setSaveSummary(sum);
               showToast(
                 ev.isNewRecord
-                  ? `Nghỉ qua đêm an toàn! Sống sót ${ev.nightsSurvived} đêm (Kỷ lục mới!)`
-                  : `Nghỉ qua đêm trong Lều — Bình minh ngày ${ev.nightsSurvived + 1}!`,
-                3600
+                  ? `Nghỉ qua đêm an toàn & Đã tự lưu! Sống sót ${ev.nightsSurvived} đêm (Kỷ lục mới!)`
+                  : `Nghỉ qua đêm & Đã tự lưu — Bình minh Ngày ${ev.nightsSurvived + 1}!`,
+                3800
+              );
+            } else if (ev.type === "RESTED_GAINED") {
+              showToast(
+                "Nhận buff Ấm cúng (Rested 4 phút): +35% hồi Thể lực · -20% tụt nhiệt!",
+                3200
+              );
+            } else if (ev.type === "REPAIR") {
+              showToast("Đã sửa chữa công trình (+50% độ bền)!", 1500);
+            } else if (ev.type === "BOSS_SPAWN") {
+              showToast(
+                `BOSS XUẤT HIỆN: ${ev.name}! Canh Parry đòn nặng & né vòng quét đỏ!`,
+                4600
+              );
+            } else if (ev.type === "BOSS_PHASE_2") {
+              showToast(
+                `${ev.name} vào GIAI ĐOẠN 2 (CUỒNG NỘ)! Đòn nhanh & rộng hơn!`,
+                3800
+              );
+            } else if (ev.type === "ALPHA_BOSS_DEAD") {
+              const sum = writeWorldSaveToStorage(world);
+              if (sum) setSaveSummary(sum);
+              showToast(
+                "ĐÃ HẠ LÃNH CHÚA SƯƠNG MÙ! Nhặt Nanh Rừng (-15% hao Thể lực vĩnh viễn)!",
+                4800
               );
             } else if (ev.type === "NIGHT_START") {
               showToast(
@@ -821,10 +940,12 @@ export function useMistyRidge(
                 3800
               );
             } else if (ev.type === "DAWN_SURVIVED") {
+              const sum = writeWorldSaveToStorage(world);
+              if (sum) setSaveSummary(sum);
               showToast(
                 ev.isNewRecord
-                  ? `Bình minh! Sống sót ${ev.nightsSurvived} đêm (Kỷ lục mới!)`
-                  : `Bình minh! Đã sống sót qua Đêm ${ev.nightsSurvived}`,
+                  ? `Bình minh & Tự lưu! Sống sót ${ev.nightsSurvived} đêm (Kỷ lục mới!)`
+                  : `Bình minh & Tự lưu! Đã sống sót qua Đêm ${ev.nightsSurvived}`,
                 4200
               );
             } else if (ev.type === "NEW_RECORD") {
@@ -835,6 +956,8 @@ export function useMistyRidge(
                 2600
               );
             } else if (ev.type === "CAVE_BRUTE_DEAD") {
+              const sum = writeWorldSaveToStorage(world);
+              if (sum) setSaveSummary(sum);
               showToast(
                 "ĐÃ HẠ KHỔNG LỒ ĐÁ! Nhặt Lõi Cổ Đại rơi ra để lên Đỉnh Tuyết!",
                 4500
@@ -997,6 +1120,10 @@ export function useMistyRidge(
         world.beacon.status !== lastBeaconStatus ||
         curBeaconSec !== lastBeaconSec ||
         world.activeZone !== lastZone ||
+        (p.restedTimer > 0) !== lastRestedActive ||
+        p.foodBuffs.length !== lastFoodCount ||
+        p.hasForestFang !== lastFang ||
+        world.structures.length !== lastStructCount ||
         curChargeStep !== lastChargeStep ||
         world.phase !== lastPhase ||
         world.isNight !== lastNight ||
@@ -1024,6 +1151,10 @@ export function useMistyRidge(
         lastBeaconStatus = world.beacon.status;
         lastBeaconSec = curBeaconSec;
         lastZone = world.activeZone;
+        lastRestedActive = p.restedTimer > 0;
+        lastFoodCount = p.foodBuffs.length;
+        lastFang = p.hasForestFang;
+        lastStructCount = world.structures.length;
         lastChargeStep = curChargeStep;
         lastPhase = world.phase;
         lastNight = world.isNight;
@@ -1086,12 +1217,15 @@ export function useMistyRidge(
     snapshot,
     perfMetrics,
     settings,
+    saveSummary,
     isPointerLocked,
     craftMenuOpen,
     settingsOpen,
     toastBanner,
     zoneFading,
     startGame,
+    continueSavedGame,
+    saveGameNow,
     restartGame,
     continueEndless,
     resumePointerLock,

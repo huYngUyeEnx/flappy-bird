@@ -504,6 +504,30 @@ export class MistySoundEngine {
     this.playNoise(ctx, ctx.currentTime, 0.32, "lowpass", 420, 120, 1.1, 0.18);
   }
 
+  public bossRoar(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(105, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.85);
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(480, now);
+    filter.Q.setValueAtTime(4.0, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.32 * this.volume, now + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.95);
+    this.playNoise(ctx, now, 0.65, "bandpass", 520, 140, 1.4, 0.22);
+  }
+
   public playEvents(events: SurvivalEvent[]): void {
     for (const ev of events) {
       switch (ev.type) {
@@ -535,7 +559,18 @@ export class MistySoundEngine {
         case "BUILD":
         case "CRAFT":
         case "REFUEL":
+        case "REPAIR":
           this.build();
+          break;
+        case "RESTED_GAINED":
+          this.dawnChime();
+          break;
+        case "BOSS_SPAWN":
+        case "BOSS_PHASE_2":
+          this.bossRoar();
+          break;
+        case "ALPHA_BOSS_DEAD":
+          this.victoryFanfare();
           break;
         case "TOGGLE_TORCH":
           this.torchToggle(ev.lit);

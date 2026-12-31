@@ -5,11 +5,12 @@ import {
   BLOCK_REDUCTION_IRON_SHIELD,
   BLOCK_REDUCTION_WEAPON,
   BLOCK_REDUCTION_WOOD_SHIELD,
+  BOSS_PARRY_STAGGER_DURATION,
   CAVE_BRUTE_ARMOR_BREAK_DURATION,
   CAVE_BRUTE_ARMOR_DMG_MULT,
-  CAVE_BRUTE_STAGGER_DURATION,
   COAL_PER_VEIN,
   COAL_VEIN_REGROW_SECONDS,
+  FOREST_FANG_STAMINA_DISCOUNT,
   HEAVY_CHARGE_THRESHOLD,
   HEAVY_DAMAGE_MULT,
   HEAVY_SWING_DURATION,
@@ -166,11 +167,13 @@ export function updateCombatTimersAndStance(
   const triggerSwing = (wantsHeavy: boolean) => {
     const weapon = getActiveWeaponKind(p);
     const profile = getWeaponCombatProfile(p, weapon);
-    const actualHeavy =
-      wantsHeavy && p.stamina >= STAMINA_HEAVY_SWING_COST * 0.65;
-    const stamCost = actualHeavy ? STAMINA_HEAVY_SWING_COST : STAMINA_SWING_COST;
+    const fangMult = p.hasForestFang ? 1 - FOREST_FANG_STAMINA_DISCOUNT : 1.0;
+    const heavyCost = STAMINA_HEAVY_SWING_COST * fangMult;
+    const lightCost = STAMINA_SWING_COST * fangMult;
+    const actualHeavy = wantsHeavy && p.stamina >= heavyCost * 0.65;
+    const stamCost = actualHeavy ? heavyCost : lightCost;
 
-    if (p.stamina >= STAMINA_SWING_COST * 0.45) {
+    if (p.stamina >= lightCost * 0.45) {
       p.swingWeapon = weapon;
       p.swingIsHeavy = actualHeavy;
       p.swingDuration = actualHeavy
@@ -225,9 +228,14 @@ export function updateCombatTimersAndStance(
 export function resolveMonsterStrikeOnPlayer(
   state: WorldState,
   monster: MonsterEntity,
-  events: SurvivalEvent[]
+  events: SurvivalEvent[],
+  isSweep = false
 ): void {
   const p = state.player;
+  const incomingDamage = isSweep
+    ? Math.round(monster.damage * 1.15)
+    : monster.damage;
+  const fangMult = p.hasForestFang ? 1 - FOREST_FANG_STAMINA_DISCOUNT : 1.0;
 
   // Check facing arc so player must roughly face the attacker to Block/Parry
   const toMobX = monster.x - p.x;
@@ -252,17 +260,16 @@ export function resolveMonsterStrikeOnPlayer(
       p.parryFlashTimer = 0.28;
       state.hitstopTimer = PARRY_HITSTOP_SECONDS;
 
-      monster.staggerTimer =
-        monster.kind === "CAVE_BRUTE"
-          ? CAVE_BRUTE_STAGGER_DURATION
-          : PARRY_STAGGER_DURATION;
+      monster.staggerTimer = monster.isBoss
+        ? BOSS_PARRY_STAGGER_DURATION
+        : PARRY_STAGGER_DURATION;
       monster.aiState = "STAGGERED";
       monster.attackPhase = "IDLE";
       monster.attackPhaseTimer = 0;
       monster.attackStrikeDealt = false;
       monster.hitFlashTimer = 0.28;
-      monster.vx = (toMobX / dist) * (monster.kind === "CAVE_BRUTE" ? 3.4 : 5.8);
-      monster.vz = (toMobZ / dist) * (monster.kind === "CAVE_BRUTE" ? 3.4 : 5.8);
+      monster.vx = (toMobX / dist) * (monster.isBoss ? 3.5 : 5.8);
+      monster.vz = (toMobZ / dist) * (monster.isBoss ? 3.5 : 5.8);
 
       if (monster.kind === "CAVE_BRUTE" && monster.armored) {
         monster.armorBrokenTimer = CAVE_BRUTE_ARMOR_BREAK_DURATION;
@@ -288,10 +295,11 @@ export function resolveMonsterStrikeOnPlayer(
 
     // REGULAR BLOCK: 65% reduction (Axe/Spear) or 80-85% (Wood/Iron Shield), costs Stamina
     const baseReduction = getBlockReductionRatio(p);
-    const hasStamina = p.stamina >= STAMINA_BLOCK_HIT_COST * 0.5;
+    const blockCost = STAMINA_BLOCK_HIT_COST * fangMult;
+    const hasStamina = p.stamina >= blockCost * 0.5;
     const reduction = hasStamina ? baseReduction : baseReduction * 0.55;
-    p.stamina = Math.max(0, p.stamina - STAMINA_BLOCK_HIT_COST);
-    const blockedDmg = Math.max(1, Math.round(monster.damage * (1 - reduction)));
+    p.stamina = Math.max(0, p.stamina - blockCost);
+    const blockedDmg = Math.max(1, Math.round(incomingDamage * (1 - reduction)));
     p.hp = Math.max(0, p.hp - blockedDmg);
     p.hurtFlashTimer = 0.16;
 
@@ -311,11 +319,11 @@ export function resolveMonsterStrikeOnPlayer(
   }
 
   // UNBLOCKED DIRECT HIT
-  p.hp = Math.max(0, p.hp - monster.damage);
+  p.hp = Math.max(0, p.hp - incomingDamage);
   p.hurtFlashTimer = 0.34;
   events.push({
     type: "PLAYER_HURT",
-    damage: monster.damage,
+    damage: incomingDamage,
     cause: "MONSTER",
   });
 }
@@ -355,6 +363,15 @@ function spawnMonsterLootDrops(state: WorldState, m: MonsterEntity): void {
   };
 
   const baseAngle = nextStateRand(state) * Math.PI * 2;
+  if (m.kind === "ALPHA_STALKER") {
+    // Guaranteed Forest Fang relic (-15% stamina drain!) + rich Hide & Raw Meat bounty
+    if (!state.player.hasForestFang) {
+      pushDrop("FOREST_FANG", 1, baseAngle);
+    }
+    pushDrop("HIDE", 3, baseAngle + Math.PI * 0.66);
+    pushDrop("RAW_MEAT", 2, baseAngle + Math.PI * 1.33);
+    return;
+  }
   if (m.kind === "CAVE_BRUTE") {
     // Guaranteed Ancient Core + rich subterranean Iron Ore & Coal bounty!
     pushDrop("ANCIENT_CORE", 1, baseAngle);
@@ -397,15 +414,15 @@ export function resolvePlayerMeleeStrike(
   for (let i = 0; i < state.monsters.length; i++) {
     const m = state.monsters[i];
     if (m.zone !== state.activeZone) continue;
-    const isBrute = m.kind === "CAVE_BRUTE";
+    const isLargeBoss = m.isBoss;
     const align = targetAimCheck(
       pose,
       p,
       m.x,
-      m.y + (isBrute ? 1.55 : 1.05),
+      m.y + (isLargeBoss ? 1.5 : 1.05),
       m.z,
-      profile.range + (isBrute ? 1.15 : 0.55),
-      isBrute ? 1.45 : 0.95
+      profile.range + (isLargeBoss ? 1.15 : 0.55),
+      isLargeBoss ? 1.45 : 0.95
     );
     if (align && align.perpDist < bestMonsterPerp) {
       bestMonsterPerp = align.perpDist;
@@ -434,15 +451,15 @@ export function resolvePlayerMeleeStrike(
     m.hp -= dmg;
     m.hitFlashTimer = isHeavy || riposte ? 0.22 : 0.15;
 
-    const kbResist = m.kind === "CAVE_BRUTE" ? 0.35 : 1.0;
+    const kbResist = m.isBoss ? 0.35 : 1.0;
     const kbMult = (isHeavy ? 1.55 : riposte ? 1.35 : 1.0) * kbResist;
     const kbX = Math.sin(p.yaw);
     const kbZ = -Math.cos(p.yaw);
     m.vx = kbX * profile.knockback * kbMult;
     m.vz = kbZ * profile.knockback * kbMult;
 
-    if (isHeavy && m.attackPhase === "WINDUP" && m.kind !== "CAVE_BRUTE") {
-      // Heavy strike can interrupt regular monster windup; Cave Brute requires Timed Parry!
+    if (isHeavy && m.attackPhase === "WINDUP" && !m.isBoss) {
+      // Heavy strike can interrupt regular monster windup; Bosses require Timed Parry!
       m.staggerTimer = Math.max(m.staggerTimer, 0.55);
       m.aiState = "STAGGERED";
       m.attackPhase = "IDLE";
@@ -451,7 +468,16 @@ export function resolvePlayerMeleeStrike(
     if (m.hp <= 0) {
       state.monstersSlain += 1;
       spawnMonsterLootDrops(state, m);
-      if (m.kind === "CAVE_BRUTE") {
+      if (m.kind === "ALPHA_STALKER") {
+        state.bossesDefeated.alphaStalker = true;
+        events.push({
+          type: "ALPHA_BOSS_DEAD",
+          x: m.x,
+          y: m.y + 1.4,
+          z: m.z,
+        });
+      } else if (m.kind === "CAVE_BRUTE") {
+        state.bossesDefeated.caveBrute = true;
         state.caveBruteRespawnDay = state.dayNumber + 2;
         events.push({
           type: "CAVE_BRUTE_DEAD",

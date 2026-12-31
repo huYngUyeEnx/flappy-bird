@@ -661,3 +661,100 @@ export function createIronVeinGeometry(): THREE.BufferGeometry {
   geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   return geo;
 }
+
+// ============================================================================
+// Merged Single-Draw-Call InstancedMesh Geometries for Base Walls & Traps!
+// (Up to 96 built Fences, Stone Walls & Spike Traps rendered in 3 draw calls!)
+// ============================================================================
+
+function mergeNonIndexedParts(
+  parts: THREE.BufferGeometry[]
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  for (const raw of parts) {
+    const ni = raw.index ? raw.toNonIndexed() : raw;
+    ni.computeVertexNormals();
+    const pos = ni.getAttribute("position");
+    const norm = ni.getAttribute("normal");
+    for (let i = 0; i < pos.count; i++) {
+      positions.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      normals.push(norm.getX(i), norm.getY(i), norm.getZ(i));
+    }
+    if (ni !== raw) ni.dispose();
+    raw.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  merged.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  return merged;
+}
+
+/** Merged Palisade Wood Fence Geometry (3.1m wide, 1 InstancedMesh draw call!) */
+export function createFenceMergedGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = -2; i <= 2; i++) {
+    const xOff = i * 0.62;
+    const hJitter = i % 2 === 0 ? 0.08 : -0.04;
+    const stake = new THREE.CylinderGeometry(0.11, 0.14, 1.95, 6);
+    stake.translate(xOff, 0.97 + hJitter, 0);
+    parts.push(stake);
+
+    const tip = new THREE.ConeGeometry(0.11, 0.32, 6);
+    tip.translate(xOff, 2.1 + hJitter, 0);
+    parts.push(tip);
+  }
+  const lowerBar = new THREE.BoxGeometry(3.05, 0.12, 0.1);
+  lowerBar.translate(0, 0.65, 0.11);
+  parts.push(lowerBar);
+
+  const upperBar = new THREE.BoxGeometry(3.05, 0.12, 0.1);
+  upperBar.translate(0, 1.48, 0.11);
+  parts.push(upperBar);
+
+  return mergeNonIndexedParts(parts);
+}
+
+/** Merged Reinforced Stone Wall Geometry (3.1m wide, 1 InstancedMesh draw call!) */
+export function createStoneWallMergedGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const baseBlock = new THREE.BoxGeometry(3.12, 0.85, 0.62);
+  baseBlock.translate(0, 0.425, 0);
+  parts.push(baseBlock);
+
+  const midBlock = new THREE.BoxGeometry(3.04, 0.82, 0.54);
+  midBlock.translate(0, 1.24, 0);
+  parts.push(midBlock);
+
+  for (let i = -1; i <= 1; i++) {
+    const merlon = new THREE.BoxGeometry(0.76, 0.44, 0.52);
+    merlon.translate(i * 1.05, 1.86, 0);
+    parts.push(merlon);
+  }
+  return mergeNonIndexedParts(parts);
+}
+
+/** Merged Spike Trap Bed Geometry (1 InstancedMesh draw call!) */
+export function createSpikeTrapMergedGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const fA = new THREE.BoxGeometry(1.75, 0.08, 0.18);
+  fA.translate(0, 0.04, -0.52);
+  const fB = new THREE.BoxGeometry(1.75, 0.08, 0.18);
+  fB.translate(0, 0.04, 0.52);
+  const fC = new THREE.BoxGeometry(0.18, 0.08, 1.25);
+  fC.translate(-0.72, 0.04, 0);
+  const fD = new THREE.BoxGeometry(0.18, 0.08, 1.25);
+  fD.translate(0.72, 0.04, 0);
+  parts.push(fA, fB, fC, fD);
+
+  for (let row = -1; row <= 1; row++) {
+    for (let col = -2; col <= 2; col++) {
+      const spike = new THREE.ConeGeometry(0.068, 0.56, 5);
+      spike.rotateX(row * 0.18);
+      spike.rotateZ(-col * 0.09);
+      spike.translate(col * 0.34, 0.25, row * 0.36);
+      parts.push(spike);
+    }
+  }
+  return mergeNonIndexedParts(parts);
+}

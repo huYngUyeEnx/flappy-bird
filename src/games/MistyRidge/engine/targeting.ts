@@ -1,4 +1,8 @@
 import {
+  ALTAR_INTERACT_RADIUS,
+  ALTAR_SUMMON_STONE_COST,
+  ALTAR_X,
+  ALTAR_Z,
   AXE_RANGE,
   BEACON_DEFENSE_DURATION,
   BEACON_INTERACT_RADIUS,
@@ -23,11 +27,13 @@ import {
   RECIPES,
   SPEAR_RANGE,
   STONE_PER_ROCK,
+  STRUCTURE_LABELS,
   TREE_ARCHETYPES,
 } from "../constants";
 import type {
   CrosshairPrompt,
   DropKind,
+  MonsterAttackPattern,
   MonsterKind,
   PlayerState,
   StructureEntity,
@@ -37,6 +43,7 @@ import type {
 } from "../types";
 import type { CameraPose } from "./cameraMath";
 import { getCaveFloorHeight } from "./caveGen";
+import { spawnAlphaStalker } from "./monsterAI";
 import { getGroundHeight } from "./worldGen";
 
 const DROP_LABELS: Readonly<Record<DropKind, string>> = {
@@ -50,6 +57,7 @@ const DROP_LABELS: Readonly<Record<DropKind, string>> = {
   RAW_MEAT: "Thịt sống",
   FROST_CRYSTAL: "Tinh thể Băng",
   ANCIENT_CORE: "Lõi Cổ Đại",
+  FOREST_FANG: "Nanh Rừng (-15% Thể lực)",
 };
 
 // ============================================================================
@@ -308,6 +316,40 @@ export function resolveCrosshairPrompt(
     };
   }
 
+  // 0a2. Stone Summoning Altar (Mini-Boss 1: Lãnh Chúa Sương Mù!)
+  const altarY = getGroundHeight(ALTAR_X, ALTAR_Z);
+  const altarHit = targetAimCheck(
+    pose,
+    p,
+    ALTAR_X,
+    altarY + 1.25,
+    ALTAR_Z,
+    ALTAR_INTERACT_RADIUS,
+    1.55
+  );
+  if (altarHit) {
+    const alphaActive = state.monsters.some((m) => m.kind === "ALPHA_STALKER");
+    if (alphaActive) {
+      return {
+        kind: "STONE_ALTAR",
+        label: "Bàn Tế Đá đang rung chuyển — Lãnh Chúa Sương Mù đã xuất hiện!",
+        keyHint: "",
+        targetId: "stone_altar",
+      };
+    }
+    const canSummon = p.stone >= ALTAR_SUMMON_STONE_COST;
+    return {
+      kind: "STONE_ALTAR",
+      label: state.bossesDefeated.alphaStalker
+        ? `Bàn Tế Đá · Tái đấu Lãnh Chúa Sương Mù (${ALTAR_SUMMON_STONE_COST} Đá)`
+        : `Bàn Tế Đá · Triệu hồi Boss Lãnh Chúa Sương Mù (${ALTAR_SUMMON_STONE_COST} Đá · Rơi Nanh Rừng)`,
+      keyHint: canSummon
+        ? "E"
+        : `Cần ${ALTAR_SUMMON_STONE_COST} Đá để tế lễ triệu hồi`,
+      targetId: "stone_altar",
+    };
+  }
+
   // 0b. Summit Beacon on Snow Peak (Requires 3 Ingots + 3 Frost Crystals + 1 Ancient Core!)
   const bcn = state.beacon;
   const beaconHit = targetAimCheck(
@@ -437,6 +479,37 @@ export function resolveCrosshairPrompt(
         : "Không thể ngủ — Sinh vật rừng đang ở quá gần!",
       keyHint: safe ? "E" : "",
       targetId: bestShelter.s.id,
+    };
+  }
+
+  // 2b. Damaged Base Structure Quick Repair (`E`: 1 Wood or 1 Stone -> +50% HP!)
+  let bestDamaged: { s: StructureEntity; perpDist: number } | null = null;
+  for (let i = 0; i < state.structures.length; i++) {
+    const s = state.structures[i];
+    if (s.kind === "CAMPFIRE" || s.hp >= s.maxHp) continue;
+    const hit = targetAimCheck(
+      pose,
+      p,
+      s.x,
+      s.y + 0.8,
+      s.z,
+      INTERACT_RANGE + 0.3,
+      1.15
+    );
+    if (hit && (!bestDamaged || hit.perpDist < bestDamaged.perpDist)) {
+      bestDamaged = { s, perpDist: hit.perpDist };
+    }
+  }
+  if (bestDamaged) {
+    const s = bestDamaged.s;
+    const needsStone = s.kind === "STONE_WALL" || s.kind === "FURNACE";
+    const hasMat = needsStone ? p.stone >= 1 : p.wood >= 1;
+    const matLabel = needsStone ? "1 Đá" : "1 Gỗ";
+    return {
+      kind: "REPAIR_STRUCTURE",
+      label: `Sửa ${STRUCTURE_LABELS[s.kind]} (${Math.ceil(s.hp)}/${s.maxHp} HP) · ${matLabel}`,
+      keyHint: hasMat ? "E" : `Thiếu ${matLabel}`,
+      targetId: s.id,
     };
   }
 
@@ -585,14 +658,17 @@ export function resolveCrosshairPrompt(
     };
   }
 
-  // 7. Monster in melee range (shows STAGGERED / WINDUP status)
+  // 7. Monster in melee range (shows STAGGERED / WINDUP / SWEEP status)
   let bestMonster: {
     id: string;
     kind: MonsterKind;
     hp: number;
     maxHp: number;
+    bossPhase: 1 | 2;
+    isBoss: boolean;
     staggered: boolean;
     windingUp: boolean;
+    attackPattern: MonsterAttackPattern;
     perpDist: number;
   } | null = null;
   for (let i = 0; i < state.monsters.length; i++) {
@@ -602,10 +678,10 @@ export function resolveCrosshairPrompt(
       pose,
       p,
       m.x,
-      m.y + 1.05,
+      m.y + (m.isBoss ? 1.45 : 1.05),
       m.z,
-      activeReach + 0.85,
-      0.88
+      activeReach + (m.isBoss ? 1.2 : 0.85),
+      m.isBoss ? 1.35 : 0.88
     );
     if (hit && (!bestMonster || hit.perpDist < bestMonster.perpDist)) {
       bestMonster = {
@@ -613,25 +689,36 @@ export function resolveCrosshairPrompt(
         kind: m.kind,
         hp: m.hp,
         maxHp: m.maxHp,
+        bossPhase: m.bossPhase,
+        isBoss: m.isBoss,
         staggered: m.staggerTimer > 0,
         windingUp: m.attackPhase === "WINDUP",
+        attackPattern: m.attackPattern,
         perpDist: hit.perpDist,
       };
     }
   }
   if (bestMonster) {
     const name =
-      bestMonster.kind === "FROST_WOLF" ? "Sói Băng" : "Sinh vật rừng";
+      bestMonster.kind === "ALPHA_STALKER"
+        ? `Lãnh Chúa Sương Mù (GĐ ${bestMonster.bossPhase})`
+        : bestMonster.kind === "FROST_WOLF"
+          ? "Sói Băng"
+          : "Sinh vật rừng";
     const tag = bestMonster.staggered
       ? " · CHOÁNG (x1.8)"
       : bestMonster.windingUp
-        ? " · SẮP VUNG ĐÒN!"
+        ? bestMonster.attackPattern === "SWEEP"
+          ? " · QUÉT VÒNG — NÉ RA!"
+          : " · ĐÒN NẶNG — PARRY!"
         : "";
     return {
       kind: "MONSTER",
       label: `${name} (${Math.ceil(bestMonster.hp)}/${bestMonster.maxHp} HP)${tag}`,
       keyHint: bestMonster.windingUp
-        ? "Chuột phải Đỡ/Parry · Chuột trái đánh"
+        ? bestMonster.attackPattern === "SWEEP"
+          ? "Lùi khỏi vòng đỏ hoặc Chuột phải Đỡ/Parry"
+          : "Chuột phải Đỡ/Parry · Chuột trái đánh"
         : "Chuột trái đánh (giữ 0.35s đánh mạnh)",
       targetId: bestMonster.id,
     };
@@ -785,6 +872,43 @@ export function resolveInteractAction(
   } else if (prompt.kind === "CAVE_EXIT") {
     p.interactCooldown = 0.6;
     events.push({ type: "ZONE_TRANSITION_REQUEST", targetZone: "SURFACE" });
+  } else if (prompt.kind === "STONE_ALTAR") {
+    const alphaActive = state.monsters.some((m) => m.kind === "ALPHA_STALKER");
+    if (!alphaActive && p.stone >= ALTAR_SUMMON_STONE_COST) {
+      p.stone -= ALTAR_SUMMON_STONE_COST;
+      p.interactCooldown = 0.8;
+      spawnAlphaStalker(state, events, ALTAR_X, ALTAR_Z);
+    }
+  } else if (prompt.kind === "REPAIR_STRUCTURE" && prompt.targetId) {
+    const s = state.structures.find((st) => st.id === prompt.targetId);
+    if (s && s.hp < s.maxHp) {
+      const needsStone = s.kind === "STONE_WALL" || s.kind === "FURNACE";
+      if (needsStone && p.stone >= 1) {
+        p.stone -= 1;
+        s.hp = Math.min(s.maxHp, s.hp + Math.round(s.maxHp * 0.5));
+        p.interactCooldown = INTERACT_COOLDOWN;
+        events.push({
+          type: "REPAIR",
+          structureId: s.id,
+          kind: s.kind,
+          x: s.x,
+          y: s.y + 0.8,
+          z: s.z,
+        });
+      } else if (!needsStone && p.wood >= 1) {
+        p.wood -= 1;
+        s.hp = Math.min(s.maxHp, s.hp + Math.round(s.maxHp * 0.5));
+        p.interactCooldown = INTERACT_COOLDOWN;
+        events.push({
+          type: "REPAIR",
+          structureId: s.id,
+          kind: s.kind,
+          x: s.x,
+          y: s.y + 0.8,
+          z: s.z,
+        });
+      }
+    }
   } else if (prompt.kind === "BEACON" && state.beacon.status === "UNLIT") {
     const bcn = state.beacon;
     const needIngots = Math.max(0, BEACON_REQUIRED_INGOTS - bcn.depositedIngots);
@@ -926,6 +1050,7 @@ export function resolveInteractAction(
       else if (drop.kind === "RAW_MEAT") p.rawMeat += drop.amount;
       else if (drop.kind === "FROST_CRYSTAL") p.frostCrystal += drop.amount;
       else if (drop.kind === "ANCIENT_CORE") p.ancientCore += drop.amount;
+      else if (drop.kind === "FOREST_FANG") p.hasForestFang = true;
       p.interactCooldown = INTERACT_COOLDOWN;
       events.push({ type: "PICKUP", kind: drop.kind, amount: drop.amount });
       state.drops.splice(dIdx, 1);

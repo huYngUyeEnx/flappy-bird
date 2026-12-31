@@ -37,6 +37,50 @@ export const CAVE_BOSS_X = 1.5;
 export const CAVE_BOSS_Z = -66;
 export const CAVE_FADE_HALF_MS = 170; // ~0.34s total smooth black fade transition
 
+// Valheim Lite: Stone Altar (Mini-Boss 1 Summon) & Soft Base Limit
+export const ALTAR_X = -28;
+export const ALTAR_Z = -16;
+export const ALTAR_CLEARING_RADIUS = 7.2;
+export const ALTAR_INTERACT_RADIUS = 4.5;
+export const ALTAR_SUMMON_STONE_COST = 2;
+export const MAX_STRUCTURES = 96; // Soft base structure limit protecting WebGL FPS/memory
+
+// Valheim Lite: Food Buffs (2 Active Slots), Rested Comfort Buff & Forest Fang Relic
+export const MAX_FOOD_BUFF_SLOTS = 2;
+export const RESTED_COMFORT_RADIUS = 5.0; // Campfire + (Shelter OR Workbench) within 5m
+export const RESTED_BUILDUP_SECONDS = 5.0; // Stand comfortably 5s -> earn 240s Rested
+export const RESTED_DURATION_SECONDS = 240;
+export const RESTED_STAMINA_REGEN_MULT = 1.35; // +35% Stamina recovery
+export const RESTED_WARMTH_REDUCTION = 0.2; // -20% Warmth drain
+export const FOREST_FANG_STAMINA_DISCOUNT = 0.15; // -15% stamina drain passive relic!
+
+export const FOOD_BUFF_SPECS = {
+  BERRY: {
+    kind: "BERRY" as const,
+    label: "Quả mọng",
+    duration: 180,
+    bonusMaxHp: 15,
+    bonusMaxStamina: 12,
+    hpRegenPerSec: 1.1,
+  },
+  ROASTED_BERRY: {
+    kind: "ROASTED_BERRY" as const,
+    label: "Quả nướng",
+    duration: 210,
+    bonusMaxHp: 28,
+    bonusMaxStamina: 25,
+    hpRegenPerSec: 2.0,
+  },
+  COOKED_MEAT: {
+    kind: "COOKED_MEAT" as const,
+    label: "Thịt chín",
+    duration: 240,
+    bonusMaxHp: 45,
+    bonusMaxStamina: 35,
+    hpRegenPerSec: 3.0,
+  },
+} as const;
+
 // Snow Peak Summit & Frostbite Zone Constants (Single Heightmap)
 export const SUMMIT_X = -24;
 export const SUMMIT_Z = -72;
@@ -299,13 +343,13 @@ export const CRAFT_TABS: ReadonlyArray<{
 ];
 
 export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
-  // --- TAB 1: FIELD & CAMPFIRE ---
+  // --- TAB 1: FIELD & CAMPFIRE (Valheim Lite 6-10 min web opening!) ---
   CAMPFIRE: {
     id: "CAMPFIRE",
     tab: "FIELD",
     name: "Lửa trại",
-    description: "Giữ ấm nhanh, đẩy lùi quái và nấu chín Thịt/Quả. Bấm E nạp Gỗ.",
-    costs: { wood: 4, stone: 2 },
+    description: "Giữ ấm, nấu đồ ăn buff Max HP/Stamina & kích hoạt Rested (+35% hồi lực). E nạp Gỗ/Than.",
+    costs: { wood: 3, stone: 2 },
     requiresStation: "NONE",
     placementKind: "CAMPFIRE",
     isPlacement: true,
@@ -314,7 +358,7 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "COOK_MEAT",
     tab: "FIELD",
     name: "Nướng Thịt chín",
-    description: "Nướng trên Lửa trại đang cháy. Ăn hồi +45 Máu & +20 Thân nhiệt.",
+    description: "Nấu trên Lửa trại. Hồi +45 Máu & Buff 240s (+45 Max HP, +35 Max Stamina).",
     costs: { rawMeat: 1 },
     requiresStation: "CAMPFIRE",
     isPlacement: false,
@@ -323,7 +367,7 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "ROAST_BERRY",
     tab: "FIELD",
     name: "Quả mọng nướng",
-    description: "Nướng trên Lửa trại đang cháy. Ăn hồi +34 Máu & +12 Thân nhiệt.",
+    description: "Nấu trên Lửa trại. Hồi +34 Máu & Buff 210s (+28 Max HP, +25 Max Stamina).",
     costs: { berries: 2 },
     requiresStation: "CAMPFIRE",
     isPlacement: false,
@@ -332,8 +376,8 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "WORKBENCH",
     tab: "FIELD",
     name: "Bàn chế tạo",
-    description: "Trạm chế tạo công cụ, vũ khí, giáp, Lều trú ẩn và Lò nung.",
-    costs: { wood: 6, stone: 2 },
+    description: "Mở khóa vũ khí/giáp Bậc 1 & ghép cùng Lửa trại tạo vùng Rested (5m).",
+    costs: { wood: 4, stone: 2 },
     requiresStation: "NONE",
     placementKind: "WORKBENCH",
     isPlacement: true,
@@ -342,7 +386,7 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "FENCE",
     tab: "FIELD",
     name: "Hàng rào gỗ",
-    description: "Hàng rào cọc gỗ chặn đường sinh vật rừng (xoay bằng phím R).",
+    description: "Hàng rào cọc gỗ (140 HP, sửa bằng E +1 Gỗ, gom InstancedMesh cực nhẹ).",
     costs: { wood: 2 },
     requiresStation: "NONE",
     placementKind: "FENCE",
@@ -352,7 +396,7 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "TORCH",
     tab: "FIELD",
     name: "Đuốc cầm tay",
-    description: "Ánh sáng di động, giữ ấm nhẹ và dọa quái lùi lại (bật/tắt phím F).",
+    description: "Ánh sáng di động khám phá Hang Sâu & dọa quái đêm (bật/tắt phím F).",
     costs: { wood: 2, fiber: 1 },
     requiresStation: "NONE",
     isPlacement: false,
@@ -361,7 +405,7 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "BANDAGE",
     tab: "FIELD",
     name: "Băng gạc sợi",
-    description: "Quấn vết thương nhanh từ Sợi cỏ. Dùng phím Q hồi +35 Máu.",
+    description: "Quấn vết thương nhanh từ Sợi cỏ. Dùng phím Q hồi ngay +35 Máu.",
     costs: { fiber: 2 },
     requiresStation: "NONE",
     isPlacement: false,
@@ -372,8 +416,8 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "STONE_PICKAXE",
     tab: "WORKBENCH",
     name: "Cuốc đá",
-    description: "Mở ô [2] Hotbar. Đào Vỉa Quặng Sắt hiệu quả để nung Thỏi Sắt.",
-    costs: { wood: 3, stone: 3, fiber: 1 },
+    description: "Mở ô [2] Hotbar. Đào Vỉa Quặng Sắt & Than đá hiệu quả.",
+    costs: { wood: 2, stone: 2, fiber: 1 },
     requiresStation: "WORKBENCH",
     isPlacement: false,
   },
@@ -381,8 +425,8 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "WOOD_SPEAR",
     tab: "WORKBENCH",
     name: "Giáo gỗ",
-    description: "Mở ô [3] Hotbar. Vũ khí tầm đánh xa (~3.7m), tốc độ ra đòn nhanh.",
-    costs: { wood: 4, fiber: 2 },
+    description: "Mở ô [3] Hotbar. Vũ khí tầm đánh xa (~3.75m), ra đòn nhanh dễ giữ khoảng cách.",
+    costs: { wood: 3, fiber: 2 },
     requiresStation: "WORKBENCH",
     isPlacement: false,
   },
@@ -390,8 +434,8 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "WOOD_SHIELD",
     tab: "WORKBENCH",
     name: "Khiên gỗ",
-    description: "Đỡ RMB giảm 80% sát thương và mở rộng cửa sổ Parry thêm +0.04s.",
-    costs: { wood: 5, fiber: 2 },
+    description: "Đỡ RMB giảm 80% sát thương & mở rộng cửa sổ Parry (+0.04s) để săn Boss.",
+    costs: { wood: 4, fiber: 1 },
     requiresStation: "WORKBENCH",
     isPlacement: false,
   },
@@ -399,8 +443,8 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "SPIKE_TRAP",
     tab: "WORKBENCH",
     name: "Bẫy cọc gai",
-    description: "Làm chậm quái 35% và gây sát thương liên tục khi giẫm phải.",
-    costs: { wood: 4, fiber: 1 },
+    description: "Làm chậm quái 35% & gây sát thương liên tục (120 HP, sửa bằng E +1 Gỗ).",
+    costs: { wood: 3, fiber: 1 },
     requiresStation: "WORKBENCH",
     placementKind: "SPIKE_TRAP",
     isPlacement: true,
@@ -409,8 +453,8 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "SHELTER",
     tab: "WORKBENCH",
     name: "Lều trú ẩn",
-    description: "Giảm tụt thân nhiệt 60% khi đứng gần; nhấn E nghỉ qua sáng khi an toàn.",
-    costs: { wood: 8, fiber: 4, hide: 2 },
+    description: "Nghỉ qua sáng (tự lưu ván!), giảm tụt nhiệt 60% & kích hoạt buff Rested cạnh Lửa trại.",
+    costs: { wood: 5, fiber: 3 },
     requiresStation: "WORKBENCH",
     placementKind: "SHELTER",
     isPlacement: true,
@@ -419,8 +463,8 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "FURNACE",
     tab: "WORKBENCH",
     name: "Lò nung đá",
-    description: "Trạm nung Quặng Sắt thành Thỏi Sắt để mở khóa trang bị Bậc 2.",
-    costs: { stone: 8, wood: 3 },
+    description: "Nung Quặng Sắt thành Thỏi Sắt (nhân đôi khi dùng Than đá) & tỏa nhiệt ấm.",
+    costs: { stone: 6, wood: 2 },
     requiresStation: "WORKBENCH",
     placementKind: "FURNACE",
     isPlacement: true,
@@ -429,8 +473,8 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "FUR_COAT",
     tab: "WORKBENCH",
     name: "Áo khoác lông",
-    description: "Trang bị bị động giữ ấm cơ thể — giảm 45% tốc độ tụt nhiệt ban đêm.",
-    costs: { hide: 4, fiber: 3 },
+    description: "Chống Rét buốt đỉnh tuyết (×2.2) & giảm 45% tốc độ tụt thân nhiệt ban đêm.",
+    costs: { hide: 3, fiber: 2 },
     requiresStation: "WORKBENCH",
     isPlacement: false,
   },
@@ -461,7 +505,7 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     tab: "TIER2",
     name: "Rìu Sắt",
     description: "Nâng cấp ô [1]. Chặt cây nhanh gấp đôi và gây 29 sát thương cận chiến.",
-    costs: { ironIngot: 2, wood: 3, hide: 1 },
+    costs: { ironIngot: 2, wood: 2, hide: 1 },
     requiresStation: "WORKBENCH",
     isPlacement: false,
   },
@@ -469,8 +513,8 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "IRON_PICKAXE",
     tab: "TIER2",
     name: "Cuốc Sắt",
-    description: "Nâng cấp ô [2]. Đập vỡ Vỉa Quặng Sắt cực nhanh.",
-    costs: { ironIngot: 2, wood: 3, hide: 1 },
+    description: "Nâng cấp ô [2]. Đập vỡ Vỉa Quặng Sắt & Than đá cực nhanh.",
+    costs: { ironIngot: 2, wood: 2, hide: 1 },
     requiresStation: "WORKBENCH",
     isPlacement: false,
   },
@@ -479,7 +523,7 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     tab: "TIER2",
     name: "Khiên Sắt",
     description: "Nâng cấp Khiên: đỡ RMB giảm 85% sát thương, +0.06s cửa sổ Parry.",
-    costs: { ironIngot: 3, wood: 2, hide: 2 },
+    costs: { ironIngot: 2, wood: 2, hide: 1 },
     requiresStation: "WORKBENCH",
     isPlacement: false,
   },
@@ -487,8 +531,8 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "STONE_WALL",
     tab: "TIER2",
     name: "Tường Đá gia cố",
-    description: "Tường phòng thủ siêu bền (260 HP) chống chịu quái đêm dài lâu.",
-    costs: { stone: 5, ironIngot: 1 },
+    description: "Tường phòng thủ siêu bền (340 HP, sửa bằng E +1 Đá, gom InstancedMesh).",
+    costs: { stone: 4, ironIngot: 1 },
     requiresStation: "WORKBENCH",
     placementKind: "STONE_WALL",
     isPlacement: true,
@@ -497,8 +541,8 @@ export const RECIPES: Readonly<Record<CraftRecipeId, CraftRecipeSpec>> = {
     id: "IRON_LANTERN",
     tab: "TIER2",
     name: "Lồng đèn sắt",
-    description: "Thay thế Đuốc (phím F): vùng sáng rộng, giữ ấm tốt & dọa quái xa hơn.",
-    costs: { ironIngot: 2, fiber: 2 },
+    description: "Thay thế Đuốc (phím F): soi sáng rõ Hang Sâu, giữ ấm tốt & dọa quái xa hơn.",
+    costs: { ironIngot: 1, fiber: 2 },
     requiresStation: "WORKBENCH",
     isPlacement: false,
   },
@@ -526,12 +570,12 @@ export const CAMPFIRE_COLLISION_RADIUS = 0.72;
 export const TORCH_FEAR_RADIUS = 4.3;
 export const LANTERN_FEAR_RADIUS = 6.2;
 
-export const FENCE_MAX_HP = 100;
-export const STONE_WALL_MAX_HP = 260;
-export const WORKBENCH_MAX_HP = 140;
-export const FURNACE_MAX_HP = 200;
-export const SHELTER_MAX_HP = 160;
-export const SPIKE_TRAP_MAX_HP = 80;
+export const FENCE_MAX_HP = 140;
+export const STONE_WALL_MAX_HP = 340;
+export const WORKBENCH_MAX_HP = 180;
+export const FURNACE_MAX_HP = 260;
+export const SHELTER_MAX_HP = 220;
+export const SPIKE_TRAP_MAX_HP = 120;
 export const SPIKE_TRAP_RADIUS = 1.45;
 export const SPIKE_TRAP_DPS = 9;
 export const SPIKE_TRAP_SLOW_FACTOR = 0.65; // 35% slow
@@ -582,6 +626,17 @@ export const CAVE_BRUTE_ARMOR_DMG_MULT = 0.45;
 export const CAVE_BRUTE_ARMOR_BREAK_DURATION = 5.2;
 export const CAVE_BRUTE_STAGGER_DURATION = 2.2;
 export const CAVE_BRUTE_ATTACK_RANGE = 2.65;
+export const ALPHA_STALKER_HP = 195;
+export const ALPHA_STALKER_SPEED = 4.15;
+export const ALPHA_STALKER_DAMAGE = 19;
+export const ALPHA_STALKER_ATTACK_RANGE = 2.55;
+export const BOSS_HUD_RANGE = 28.0;
+export const BOSS_SWEEP_RADIUS_P1 = 4.1;
+export const BOSS_SWEEP_RADIUS_P2 = 4.75;
+export const BOSS_SWEEP_WINDUP_P1 = 0.92;
+export const BOSS_SWEEP_WINDUP_P2 = 0.78;
+export const BOSS_SWEEP_COOLDOWN = 7.5;
+export const BOSS_PARRY_STAGGER_DURATION = 2.35;
 export const MONSTER_STRIKE_DURATION = 0.16;
 export const MONSTER_RECOVER_DURATION = 0.45;
 export const MONSTER_ATTACK_COOLDOWN = 0.9;
@@ -593,6 +648,8 @@ export const MONSTER_SPAWN_INTERVAL = 11;
 // ============================================================================
 export const BEST_NIGHTS_STORAGE_KEY = "misty_ridge_best_nights";
 export const SETTINGS_STORAGE_KEY = "misty_ridge_settings_v1";
+export const SAVE_STORAGE_KEY = "misty_ridge_save_v1";
+export const SAVE_VERSION = 1;
 
 export const DEFAULT_SETTINGS: SurvivalSettings = {
   cameraMode: "FPS",

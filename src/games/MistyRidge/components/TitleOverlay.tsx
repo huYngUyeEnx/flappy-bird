@@ -1,4 +1,5 @@
 import {
+  ArrowCounterClockwise,
   ArrowLeft,
   CircleNotch,
   GearSix,
@@ -8,13 +9,15 @@ import {
 } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import { Link } from "react-router-dom";
-import type { AssetLoadStatus, CameraMode } from "../types";
+import type { AssetLoadStatus, CameraMode, SaveSummaryInfo } from "../types";
 
 interface TitleOverlayProps {
   bestNights: number;
   cameraMode: CameraMode;
   assetStatus: AssetLoadStatus;
+  saveSummary: SaveSummaryInfo | null;
   onStart: () => void;
+  onContinue: () => void;
   onOpenSettings: () => void;
 }
 
@@ -22,7 +25,9 @@ export default function TitleOverlay({
   bestNights,
   cameraMode,
   assetStatus,
+  saveSummary,
   onStart,
+  onContinue,
   onOpenSettings,
 }: TitleOverlayProps) {
   const progressPct =
@@ -89,15 +94,40 @@ export default function TitleOverlay({
           </div>
         )}
 
-        <button
-          type="button"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={onStart}
-          className="mt-6 inline-flex items-center gap-2.5 rounded-xl bg-zinc-100 px-8 py-3.5 text-sm font-bold text-zinc-950 shadow-[0_14px_34px_rgba(0,0,0,0.6)] transition hover:bg-white active:scale-[0.98]"
-        >
-          <Play weight="fill" className="h-4 w-4" />
-          Vào rừng sinh tồn
-        </button>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          {saveSummary ? (
+            <>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onContinue}
+                className="inline-flex items-center gap-2.5 rounded-xl bg-amber-300 px-7 py-3.5 text-sm font-bold text-zinc-950 shadow-[0_14px_34px_rgba(0,0,0,0.6)] transition hover:bg-amber-200 active:scale-[0.98]"
+              >
+                <Play weight="fill" className="h-4 w-4" />
+                Tiếp tục (Ngày {saveSummary.dayNumber} · {saveSummary.activeZone === "CAVE" ? "Hang Sâu" : "Rừng"})
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onStart}
+                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-zinc-950/80 px-5 py-3.5 text-sm font-semibold text-zinc-100 backdrop-blur-md transition hover:border-white/45 hover:bg-zinc-900"
+              >
+                <ArrowCounterClockwise weight="bold" className="h-4 w-4" />
+                Chơi mới
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onStart}
+              className="inline-flex items-center gap-2.5 rounded-xl bg-zinc-100 px-8 py-3.5 text-sm font-bold text-zinc-950 shadow-[0_14px_34px_rgba(0,0,0,0.6)] transition hover:bg-white active:scale-[0.98]"
+            >
+              <Play weight="fill" className="h-4 w-4" />
+              Vào rừng sinh tồn
+            </button>
+          )}
+        </div>
 
         {/* Non-blocking Asset Manifest Check Indicator (auto-hides once ready/fallback) */}
         <AnimatePresence>

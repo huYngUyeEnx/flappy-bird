@@ -58,9 +58,54 @@ export type DropKind =
   | "HIDE"
   | "RAW_MEAT"
   | "FROST_CRYSTAL"
-  | "ANCIENT_CORE";
+  | "ANCIENT_CORE"
+  | "FOREST_FANG";
 
-export type MonsterKind = "STALKER" | "FROST_WOLF" | "CAVE_BRUTE";
+export type MonsterKind =
+  | "STALKER"
+  | "FROST_WOLF"
+  | "CAVE_BRUTE"
+  | "ALPHA_STALKER";
+
+export type MonsterAttackPattern = "HEAVY_SLAM" | "SWEEP";
+
+export type FoodBuffKind = "BERRY" | "ROASTED_BERRY" | "COOKED_MEAT";
+
+export interface FoodBuffSlot {
+  kind: FoodBuffKind;
+  label: string;
+  remaining: number;
+  duration: number;
+  bonusMaxHp: number;
+  bonusMaxStamina: number;
+  hpRegenPerSec: number;
+}
+
+export interface BossesDefeatedState {
+  alphaStalker: boolean;
+  caveBrute: boolean;
+}
+
+export interface BossHudInfo {
+  id: string;
+  kind: MonsterKind;
+  name: string;
+  hp: number;
+  maxHp: number;
+  phase: 1 | 2;
+  armored: boolean;
+  armorBroken: boolean;
+  windingUp: boolean;
+  attackPattern: MonsterAttackPattern;
+  distance: number;
+}
+
+export interface SaveSummaryInfo {
+  dayNumber: number;
+  nightsSurvived: number;
+  activeZone: ZoneId;
+  savedAtMs: number;
+}
 
 export type BeaconStatus = "UNLIT" | "DEFENDING" | "LIT";
 
@@ -260,6 +305,8 @@ export interface MonsterEntity {
   id: string;
   zone: ZoneId;
   kind: MonsterKind;
+  isBoss: boolean;
+  bossPhase: 1 | 2;
   x: number;
   y: number;
   z: number;
@@ -274,8 +321,11 @@ export interface MonsterEntity {
   armorBrokenTimer: number;
   aiState: MonsterAIState;
   attackPhase: MonsterAttackPhase;
+  attackPattern: MonsterAttackPattern;
   attackPhaseTimer: number;
+  attackWindupDuration: number;
   attackStrikeDealt: boolean;
+  sweepCooldown: number;
   staggerTimer: number;
   slowTimer: number;
   trapTickAccum: number;
@@ -321,6 +371,11 @@ export interface PlayerState {
   bandages: number;
   frostCrystal: number;
   ancientCore: number;
+  hasForestFang: boolean;
+  // Valheim Lite Food & Comfort Buffs
+  foodBuffs: FoodBuffSlot[];
+  restedTimer: number;
+  restedBuildUp: number;
   // Tools, Armor & Lighting Gear
   axeTier: "stone" | "iron";
   pickaxeTier: ToolTier;
@@ -375,6 +430,8 @@ export interface CrosshairPrompt {
     | "COAL_VEIN"
     | "FROST_CRYSTAL"
     | "BEACON"
+    | "STONE_ALTAR"
+    | "REPAIR_STRUCTURE"
     | "CAVE_ENTRANCE"
     | "CAVE_EXIT"
     | "FIBER"
@@ -429,6 +486,8 @@ export type SurvivalEvent =
     }
   | { type: "CRAFT"; recipeId: CraftRecipeId; name: string }
   | { type: "REFUEL"; structureId: string }
+  | { type: "REPAIR"; structureId: string; kind: PlacementKind; x: number; y: number; z: number }
+  | { type: "RESTED_GAINED"; duration: number }
   | { type: "EAT_BERRY"; healed: number; warmthGain: number; itemLabel: string }
   | { type: "SLEEP_TO_DAWN"; nightsSurvived: number; isNewRecord: boolean }
   | { type: "TOGGLE_TORCH"; lit: boolean; isLantern: boolean }
@@ -477,6 +536,9 @@ export type SurvivalEvent =
   | { type: "NEW_RECORD"; bestNights: number }
   | { type: "ZONE_TRANSITION_REQUEST"; targetZone: ZoneId }
   | { type: "ARMOR_BREAK"; monsterId: string; x: number; y: number; z: number }
+  | { type: "BOSS_SPAWN"; kind: MonsterKind; name: string; x: number; y: number; z: number }
+  | { type: "BOSS_PHASE_2"; kind: MonsterKind; name: string; x: number; y: number; z: number }
+  | { type: "ALPHA_BOSS_DEAD"; x: number; y: number; z: number }
   | { type: "CAVE_BRUTE_DEAD"; x: number; y: number; z: number }
   | {
       type: "BEACON_DEPOSIT";
@@ -519,6 +581,7 @@ export interface WorldState {
   caveIronVeins: IronVeinNode[];
   caveCoalVeins: CoalVeinNode[];
   cavePillars: CavePillarNode[];
+  bossesDefeated: BossesDefeatedState;
   caveBruteRespawnDay: number | null;
   drops: WorldDrop[];
   structures: StructureEntity[];
@@ -619,6 +682,13 @@ export interface HudSnapshot {
   bandages: number;
   frostCrystal: number;
   ancientCore: number;
+  hasForestFang: boolean;
+  // Valheim Lite Buffs & Base Cap
+  foodBuffs: FoodBuffSlot[];
+  restedTimer: number;
+  restedBuildUp: number;
+  structureCount: number;
+  maxStructures: number;
   // Gear & Hotbar
   axeTier: "stone" | "iron";
   pickaxeTier: ToolTier;
@@ -650,6 +720,9 @@ export interface HudSnapshot {
   beaconRequiredCores: number;
   beaconDistance: number;
   caveDistance: number;
+  altarDistance: number;
+  alphaBossDefeated: boolean;
+  activeBossHud: BossHudInfo | null;
   caveBruteAlive: boolean;
   caveBruteHp: number;
   caveBruteMaxHp: number;

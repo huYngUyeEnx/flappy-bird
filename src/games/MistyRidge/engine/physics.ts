@@ -1,9 +1,12 @@
 import {
+  ALTAR_X,
+  ALTAR_Z,
   BEACON_COLLISION_RADIUS,
   CAMPFIRE_COLLISION_RADIUS,
   COAL_VEIN_MAX_HP,
   DROP_MAGNET_RANGE,
   FENCE_COLLISION_RADIUS,
+  FOREST_FANG_STAMINA_DISCOUNT,
   FURNACE_COLLISION_RADIUS,
   GRAVITY,
   IRON_VEIN_MAX_HP,
@@ -13,6 +16,7 @@ import {
   PLAYER_SPRINT_SPEED,
   PLAYER_WALK_SPEED,
   RESOURCE_REGROW_SAFE_CAMP_RADIUS,
+  RESTED_STAMINA_REGEN_MULT,
   SHELTER_COLLISION_RADIUS,
   STAMINA_REGEN_BLOCK,
   STAMINA_REGEN_IDLE,
@@ -95,7 +99,7 @@ export function resolveEntityCollisions(
     nz = (nz / distFromCenter) * maxR;
   }
 
-  // Solid Summit Beacon plinth collision on the Snow Peak
+  // Solid Summit Beacon plinth & Stone Altar collision on Surface
   [nx, nz] = pushOutOfCircle(
     nx,
     nz,
@@ -103,6 +107,7 @@ export function resolveEntityCollisions(
     state.beacon.z,
     radius + BEACON_COLLISION_RADIUS
   );
+  [nx, nz] = pushOutOfCircle(nx, nz, ALTAR_X, ALTAR_Z, radius + 1.25);
 
   for (let i = 0; i < state.trees.length; i++) {
     const t = state.trees[i];
@@ -211,22 +216,29 @@ export function stepPlayerMovement(
       ? PLAYER_SPRINT_SPEED
       : PLAYER_WALK_SPEED;
 
+  const fangMult = p.hasForestFang ? 1 - FOREST_FANG_STAMINA_DISCOUNT : 1.0;
+  const restedMult = p.restedTimer > 0 ? RESTED_STAMINA_REGEN_MULT : 1.0;
+
   if (wantsSprint) {
-    p.stamina = Math.max(0, p.stamina - STAMINA_SPRINT_DRAIN * dt);
+    p.stamina = Math.max(0, p.stamina - STAMINA_SPRINT_DRAIN * fangMult * dt);
   } else if (p.isBlocking) {
-    p.stamina = Math.min(p.maxStamina, p.stamina + STAMINA_REGEN_BLOCK * dt);
+    p.stamina = Math.min(
+      p.maxStamina,
+      p.stamina + STAMINA_REGEN_BLOCK * restedMult * dt
+    );
   } else {
-    const regen = p.isMoving ? STAMINA_REGEN_WALK : STAMINA_REGEN_IDLE;
+    const regen = (p.isMoving ? STAMINA_REGEN_WALK : STAMINA_REGEN_IDLE) * restedMult;
     p.stamina = Math.min(p.maxStamina, p.stamina + regen * dt);
   }
 
   p.vx = moveX * moveSpeed;
   p.vz = moveZ * moveSpeed;
 
-  if (input.jump && p.grounded && p.stamina >= 8) {
+  const jumpCost = 8 * fangMult;
+  if (input.jump && p.grounded && p.stamina >= jumpCost) {
     p.vy = PLAYER_JUMP_VELOCITY;
     p.grounded = false;
-    p.stamina = Math.max(0, p.stamina - 8);
+    p.stamina = Math.max(0, p.stamina - jumpCost);
   }
 
   const [resolvedX, resolvedZ] = resolveEntityCollisions(
@@ -459,6 +471,7 @@ export function stepFallingTreesAndDrops(
         else if (d.kind === "RAW_MEAT") p.rawMeat += d.amount;
         else if (d.kind === "FROST_CRYSTAL") p.frostCrystal += d.amount;
         else if (d.kind === "ANCIENT_CORE") p.ancientCore += d.amount;
+        else if (d.kind === "FOREST_FANG") p.hasForestFang = true;
         events.push({ type: "PICKUP", kind: d.kind, amount: d.amount });
         state.drops.splice(i, 1);
       }

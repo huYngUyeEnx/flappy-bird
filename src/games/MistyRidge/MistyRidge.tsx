@@ -5,6 +5,7 @@ import {
   Broadcast,
   Camera,
   CursorClick,
+  FloppyDisk,
   GearSix,
   Infinity as InfinityIcon,
   Skull,
@@ -29,12 +30,15 @@ export default function MistyRidge() {
     snapshot,
     perfMetrics,
     settings,
+    saveSummary,
     isPointerLocked,
     craftMenuOpen,
     settingsOpen,
     toastBanner,
     zoneFading,
     startGame,
+    continueSavedGame,
+    saveGameNow,
     restartGame,
     continueEndless,
     resumePointerLock,
@@ -99,7 +103,9 @@ export default function MistyRidge() {
               bestNights={snapshot.bestNights}
               cameraMode={settings.cameraMode}
               assetStatus={assetStatus}
+              saveSummary={saveSummary}
               onStart={startGame}
+              onContinue={continueSavedGame}
               onOpenSettings={openSettings}
             />
           )}
@@ -148,6 +154,16 @@ export default function MistyRidge() {
                   className="mt-4 w-full rounded-xl bg-zinc-100 py-2.5 text-sm font-bold text-zinc-950 transition hover:bg-white"
                 >
                   Click để tiếp tục
+                </button>
+
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={saveGameNow}
+                  className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-400/15 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-400/25"
+                >
+                  <FloppyDisk weight="duotone" className="h-4 w-4" />
+                  Lưu nhanh ván chơi (Ngày {snapshot.dayNumber})
                 </button>
 
                 <div className="mt-3 grid w-full grid-cols-2 gap-2">
@@ -364,10 +380,12 @@ export default function MistyRidge() {
             onClose={closeCraftMenu}
           />
 
-          {/* Settings Modal (FPS/TPS, Sensitivity, Audio) */}
+          {/* Settings Modal (FPS/TPS, Sensitivity, Audio, Quick Save) */}
           <SettingsModal
             open={settingsOpen}
             settings={settings}
+            canQuickSave={snapshot.phase === "PLAYING"}
+            onQuickSave={saveGameNow}
             onUpdate={updateSettings}
             onClose={closeSettings}
           />

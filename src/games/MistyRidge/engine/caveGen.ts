@@ -296,3 +296,4 @@ export function generateCaveNodes(seed: number): GeneratedCaveData {
 
   return { caveIronVeins, caveCoalVeins, cavePillars, crystalAnchors };
 }
+

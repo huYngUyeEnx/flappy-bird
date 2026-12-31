@@ -182,6 +182,19 @@ export default function HudOverlay({
               </div>
             )}
 
+            {snapshot.activeZone === "SURFACE" && !snapshot.alphaBossDefeated && (
+              <div
+                title="Bàn Tế Đá phía Tây: Dùng 2 Đá triệu hồi Boss Lãnh Chúa Sương Mù sớm (hoặc tự xuất hiện Đêm 3) để lấy Nanh Rừng -15% hao Thể lực!"
+                className="hidden items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-zinc-950/65 px-2.5 py-2 text-[11px] text-emerald-200 backdrop-blur-md xl:flex"
+              >
+                <Skull weight="duotone" className="h-3.5 w-3.5 text-emerald-300" />
+                <span>Bàn Tế</span>
+                <span className="font-mono font-bold tabular-nums text-emerald-100">
+                  {snapshot.altarDistance}m
+                </span>
+              </div>
+            )}
+
             {snapshot.activeZone === "SURFACE" &&
               snapshot.ancientCore === 0 &&
               snapshot.beaconDepositedCores === 0 && (
@@ -281,40 +294,61 @@ export default function HudOverlay({
         </div>
       </div>
 
-      {/* CAVE BRUTE BOSS BAR (Shown inside Deep Mine Cave while Brute guards Ancient Core) */}
-      {snapshot.activeZone === "CAVE" && snapshot.caveBruteAlive && (
+      {/* UNIFIED BOSS HEALTH BAR (< 28m in Surface OR Cave: Alpha Stalker / Cave Brute!) */}
+      {snapshot.activeBossHud && (
         <div className="pointer-events-none fixed inset-x-0 top-16 z-30 flex justify-center px-4">
-          <div className="w-full max-w-md rounded-2xl border border-amber-400/40 bg-zinc-950/85 px-4 py-2.5 text-center shadow-2xl backdrop-blur-md">
+          <div className="w-full max-w-md rounded-2xl border border-amber-400/45 bg-zinc-950/88 px-4 py-2.5 text-center shadow-2xl backdrop-blur-md">
             <div className="flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider">
               <span className="flex items-center gap-1.5 text-zinc-100">
-                <Skull weight="fill" className="h-4 w-4 text-cyan-300" />
-                Khổng Lồ Đá
+                <Skull
+                  weight="fill"
+                  className={`h-4 w-4 ${
+                    snapshot.activeBossHud.phase === 2
+                      ? "text-rose-400"
+                      : "text-emerald-300"
+                  }`}
+                />
+                {snapshot.activeBossHud.name}
+                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[9px] text-amber-300">
+                  GĐ {snapshot.activeBossHud.phase}
+                </span>
               </span>
               <span
                 className={
-                  snapshot.caveBruteArmorBroken
-                    ? "text-amber-300"
-                    : "text-cyan-300"
+                  snapshot.activeBossHud.windingUp
+                    ? "animate-pulse text-rose-300"
+                    : snapshot.activeBossHud.armorBroken
+                      ? "text-amber-300"
+                      : "text-cyan-300"
                 }
               >
-                {snapshot.caveBruteArmorBroken
-                  ? "VỠ GIÁP — TẤN CÔNG!"
-                  : "GIÁP ĐÁ · Parry [RMB] phá giáp"}
+                {snapshot.activeBossHud.windingUp
+                  ? snapshot.activeBossHud.attackPattern === "SWEEP"
+                    ? "QUÉT VÒNG — NÉ RA!"
+                    : "ĐÒN NẶNG — PARRY [RMB]!"
+                  : snapshot.activeBossHud.armorBroken
+                    ? "VỠ GIÁP — TẤN CÔNG!"
+                    : snapshot.activeBossHud.armored
+                      ? "GIÁP ĐÁ · Parry [RMB]"
+                      : `${Math.ceil(snapshot.activeBossHud.hp)}/${snapshot.activeBossHud.maxHp} HP`}
               </span>
             </div>
-            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-zinc-900">
+            <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-zinc-900">
               <div
                 className={`h-full transition-all duration-150 ${
-                  snapshot.caveBruteArmorBroken
-                    ? "bg-gradient-to-r from-amber-500 to-yellow-300"
-                    : "bg-gradient-to-r from-cyan-500 to-sky-300"
+                  snapshot.activeBossHud.phase === 2
+                    ? "bg-gradient-to-r from-rose-600 via-orange-500 to-amber-300"
+                    : snapshot.activeBossHud.armorBroken
+                      ? "bg-gradient-to-r from-amber-500 to-yellow-300"
+                      : "bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-300"
                 }`}
                 style={{
                   width: `${Math.max(
                     0,
                     Math.min(
                       100,
-                      (snapshot.caveBruteHp / Math.max(1, snapshot.caveBruteMaxHp)) *
+                      (snapshot.activeBossHud.hp /
+                        Math.max(1, snapshot.activeBossHud.maxHp)) *
                         100
                     )
                   )}%`,
@@ -326,34 +360,36 @@ export default function HudOverlay({
       )}
 
       {/* SUMMIT BEACON 45s DEFENSE COUNTDOWN BANNER */}
-      {snapshot.beaconStatus === "DEFENDING" && snapshot.activeZone === "SURFACE" && (
-        <div className="pointer-events-none fixed inset-x-0 top-16 z-30 flex justify-center px-4">
-          <div className="w-full max-w-md rounded-2xl border border-cyan-300/50 bg-zinc-950/85 px-4 py-2.5 text-center shadow-2xl backdrop-blur-md">
-            <div className="flex items-center justify-center gap-2 text-xs font-extrabold uppercase tracking-wider text-cyan-200">
-              <Broadcast weight="fill" className="h-4 w-4 animate-pulse text-cyan-300" />
-              <span>THỦ CỘT TÍN HIỆU · {formatCountdown(snapshot.beaconDefenseTimer)}</span>
-            </div>
-            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-zinc-900">
-              <div
-                className="h-full bg-gradient-to-r from-cyan-400 via-sky-300 to-amber-200 transition-all duration-150"
-                style={{
-                  width: `${Math.round(
-                    ((BEACON_DEFENSE_DURATION - snapshot.beaconDefenseTimer) /
-                      BEACON_DEFENSE_DURATION) *
-                      100
-                  )}%`,
-                }}
-              />
+      {snapshot.beaconStatus === "DEFENDING" &&
+        snapshot.activeZone === "SURFACE" &&
+        !snapshot.activeBossHud && (
+          <div className="pointer-events-none fixed inset-x-0 top-16 z-30 flex justify-center px-4">
+            <div className="w-full max-w-md rounded-2xl border border-cyan-300/50 bg-zinc-950/85 px-4 py-2.5 text-center shadow-2xl backdrop-blur-md">
+              <div className="flex items-center justify-center gap-2 text-xs font-extrabold uppercase tracking-wider text-cyan-200">
+                <Broadcast weight="fill" className="h-4 w-4 animate-pulse text-cyan-300" />
+                <span>THỦ CỘT TÍN HIỆU · {formatCountdown(snapshot.beaconDefenseTimer)}</span>
+              </div>
+              <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-zinc-900">
+                <div
+                  className="h-full bg-gradient-to-r from-cyan-400 via-sky-300 to-amber-200 transition-all duration-150"
+                  style={{
+                    width: `${Math.round(
+                      ((BEACON_DEFENSE_DURATION - snapshot.beaconDefenseTimer) /
+                        BEACON_DEFENSE_DURATION) *
+                        100
+                    )}%`,
+                  }}
+                />
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
       {/* TRANSIENT ATMOSPHERIC TOAST */}
       <div
         className={`pointer-events-none fixed inset-x-0 z-30 flex justify-center px-4 ${
-          (snapshot.beaconStatus === "DEFENDING" && snapshot.activeZone === "SURFACE") ||
-          (snapshot.activeZone === "CAVE" && snapshot.caveBruteAlive)
+          snapshot.activeBossHud ||
+          (snapshot.beaconStatus === "DEFENDING" && snapshot.activeZone === "SURFACE")
             ? "top-32"
             : "top-16"
         }`}
@@ -450,66 +486,118 @@ export default function HudOverlay({
 
       {/* BOTTOM BAR: 3 Vitals (Left) + 6-Slot Hotbar (Center) + Resources (Right) */}
       <div className="relative z-20 flex flex-col gap-2.5 lg:flex-row lg:items-end lg:justify-between">
-        {/* Bottom-Left: 3 Survival Bars (HP, Stamina, Warmth) */}
-        <div className="w-full max-w-[235px] space-y-2 rounded-xl border border-white/15 bg-zinc-950/75 p-2.5 shadow-md backdrop-blur-md">
-          {/* HP */}
-          <div className="flex items-center gap-2">
-            <Heart weight="fill" className="h-3.5 w-3.5 shrink-0 text-red-400" />
-            <div className="h-2 flex-1 overflow-hidden rounded-full bg-zinc-900">
-              <div
-                className="h-full bg-gradient-to-r from-red-600 to-rose-400 transition-all duration-150"
-                style={{ width: `${hpPct}%` }}
-              />
-            </div>
-            <span className="w-7 text-right font-mono text-[11px] font-bold tabular-nums text-zinc-200">
-              {Math.ceil(snapshot.hp)}
-            </span>
-          </div>
+        {/* Bottom-Left: Valheim Lite Buffs (2 Food Slots + Rested + Forest Fang) & 3 Vitals */}
+        <div className="flex w-full max-w-[252px] flex-col gap-1.5">
+          {/* Active Food Buffs, Rested Comfort & Forest Fang Pills */}
+          {(snapshot.foodBuffs.length > 0 ||
+            snapshot.restedTimer > 0 ||
+            snapshot.restedBuildUp > 0.2 ||
+            snapshot.hasForestFang) && (
+            <div className="flex flex-wrap items-center gap-1">
+              {snapshot.restedTimer > 0 ? (
+                <div
+                  title="Ấm cúng (Rested): +35% hồi Thể lực · -20% tụt nhiệt"
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300/45 bg-amber-950/75 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200 backdrop-blur-md"
+                >
+                  <Fire weight="fill" className="h-3 w-3 text-amber-300" />
+                  <span>Ấm cúng {formatCountdown(snapshot.restedTimer)}</span>
+                </div>
+              ) : (
+                snapshot.restedBuildUp > 0.2 && (
+                  <div className="inline-flex items-center gap-1 rounded-lg border border-amber-300/30 bg-zinc-950/75 px-2 py-0.5 font-mono text-[10px] text-amber-200/90 backdrop-blur-md">
+                    <Fire weight="duotone" className="h-3 w-3 text-amber-300" />
+                    <span>
+                      Đang nghỉ {Math.min(100, Math.round((snapshot.restedBuildUp / 5) * 100))}%
+                    </span>
+                  </div>
+                )
+              )}
 
-          {/* Stamina */}
-          <div className="flex items-center gap-2">
-            <Lightning
-              weight="fill"
-              className="h-3.5 w-3.5 shrink-0 text-emerald-400"
-            />
-            <div className="h-2 flex-1 overflow-hidden rounded-full bg-zinc-900">
-              <div
-                className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-100"
-                style={{ width: `${stamPct}%` }}
-              />
-            </div>
-            <span className="w-7 text-right font-mono text-[11px] font-bold tabular-nums text-zinc-200">
-              {Math.ceil(snapshot.stamina)}
-            </span>
-          </div>
+              {snapshot.foodBuffs.map((fb) => (
+                <div
+                  key={fb.kind}
+                  title={`${fb.label}: +${fb.bonusMaxHp} Max HP · +${fb.bonusMaxStamina} Max Stamina · +${fb.hpRegenPerSec} HP/s`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-400/35 bg-zinc-950/75 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-200 backdrop-blur-md"
+                >
+                  <Heart weight="fill" className="h-2.5 w-2.5 text-rose-400" />
+                  <span>
+                    {fb.label} {formatCountdown(fb.remaining)}
+                  </span>
+                </div>
+              ))}
 
-          {/* Warmth */}
-          <div className="flex items-center gap-2">
-            {snapshot.nearCampfire || snapshot.nearFurnaceHeat ? (
-              <Fire weight="fill" className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-            ) : snapshot.isFrostbitten ? (
-              <Snowflake weight="fill" className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-            ) : (
-              <Thermometer
+              {snapshot.hasForestFang && (
+                <div
+                  title="Nanh Rừng (Boss 1): -15% tiêu hao Thể lực vĩnh viễn"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-950/75 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-200 backdrop-blur-md"
+                >
+                  <Sparkle weight="fill" className="h-2.5 w-2.5 text-emerald-300" />
+                  <span>Nanh Rừng -15%</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-2 rounded-xl border border-white/15 bg-zinc-950/75 p-2.5 shadow-md backdrop-blur-md">
+            {/* HP */}
+            <div className="flex items-center gap-2">
+              <Heart weight="fill" className="h-3.5 w-3.5 shrink-0 text-red-400" />
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-zinc-900">
+                <div
+                  className="h-full bg-gradient-to-r from-red-600 to-rose-400 transition-all duration-150"
+                  style={{ width: `${hpPct}%` }}
+                />
+              </div>
+              <span className="w-12 text-right font-mono text-[10px] font-bold tabular-nums text-zinc-200">
+                {Math.ceil(snapshot.hp)}/{Math.round(snapshot.maxHp)}
+              </span>
+            </div>
+
+            {/* Stamina */}
+            <div className="flex items-center gap-2">
+              <Lightning
                 weight="fill"
-                className={`h-3.5 w-3.5 shrink-0 ${
-                  isCold ? "text-sky-300" : "text-amber-300"
-                }`}
+                className="h-3.5 w-3.5 shrink-0 text-emerald-400"
               />
-            )}
-            <div className="h-2 flex-1 overflow-hidden rounded-full bg-zinc-900">
-              <div
-                className={`h-full transition-all duration-150 ${
-                  isCold
-                    ? "bg-gradient-to-r from-sky-600 to-sky-300"
-                    : "bg-gradient-to-r from-orange-600 to-amber-300"
-                }`}
-                style={{ width: `${warmthPct}%` }}
-              />
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-zinc-900">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-100"
+                  style={{ width: `${stamPct}%` }}
+                />
+              </div>
+              <span className="w-12 text-right font-mono text-[10px] font-bold tabular-nums text-zinc-200">
+                {Math.ceil(snapshot.stamina)}/{Math.round(snapshot.maxStamina)}
+              </span>
             </div>
-            <span className="w-7 text-right font-mono text-[11px] font-bold tabular-nums text-zinc-200">
-              {Math.ceil(snapshot.warmth)}
-            </span>
+
+            {/* Warmth */}
+            <div className="flex items-center gap-2">
+              {snapshot.nearCampfire || snapshot.nearFurnaceHeat ? (
+                <Fire weight="fill" className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              ) : snapshot.isFrostbitten ? (
+                <Snowflake weight="fill" className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+              ) : (
+                <Thermometer
+                  weight="fill"
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    isCold ? "text-sky-300" : "text-amber-300"
+                  }`}
+                />
+              )}
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-zinc-900">
+                <div
+                  className={`h-full transition-all duration-150 ${
+                    isCold
+                      ? "bg-gradient-to-r from-sky-600 to-sky-300"
+                      : "bg-gradient-to-r from-orange-600 to-amber-300"
+                  }`}
+                  style={{ width: `${warmthPct}%` }}
+                />
+              </div>
+              <span className="w-12 text-right font-mono text-[10px] font-bold tabular-nums text-zinc-200">
+                {Math.ceil(snapshot.warmth)}
+              </span>
+            </div>
           </div>
         </div>
 

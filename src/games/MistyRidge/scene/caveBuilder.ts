@@ -767,3 +767,4 @@ export function createCaveBruteRig(env: PainterlyEnvUniforms): MonsterRig {
     setVisualMode,
   };
 }
+
