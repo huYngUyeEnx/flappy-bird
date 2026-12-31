@@ -59,6 +59,14 @@ export const games: Game[] = [
     colSpan: "col-span-1",
   },
   {
+    id: "beast-rush",
+    name: "Linh Thú Tốc Chiến (Beast Rush)",
+    path: "/beast-rush",
+    description: "Đua linh thú 3D tốc độ cao qua 4 quần xã 2.600m: Đồi Rừng, Vực Nhảy, Hầm Anh Đào & Cầu Biển Ngọc. Tiến hóa & Bộc Phá 385 km/h.",
+    category: "3D RACER",
+    colSpan: "col-span-1 md:col-span-2",
+  },
+  {
     id: "snake",
     name: "Snake",
     path: "#",
